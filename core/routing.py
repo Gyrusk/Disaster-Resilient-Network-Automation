@@ -4,7 +4,7 @@ The same functions drive the emulator and the real Ryu/os-ken controller.
 """
 import networkx as nx
 
-from .topology import HOST_PORT, HOSTS, port_to, switch_of
+from .topology import HOST_PORT, HOSTS, SWITCH_ZONES, link_zones, port_to, switch_of
 from .traffic import CLASSES
 
 
@@ -19,13 +19,22 @@ def shortest(G, src, dst, weight="delay"):
         return None
 
 
-def detours(G, path, weight="delay"):
+SRLG_PENALTY = 1000.0
+
+
+def detours(G, path, weight="delay", risk_aware=False):
     """Local protection paths, one per hop.
 
     For hop path[i] -> path[i+1], compute a path from path[i] to the destination
     that avoids that link and (unless it is the destination) the next switch,
     so it survives both a link cut and a whole-switch failure. These become the
     backup buckets of OpenFlow fast-failover groups.
+
+    risk_aware: the detour also steers clear of links and switches that share a
+    geographic risk zone (SRLG) with the protected link or switch, because a
+    disaster that breaks one of them is likely to break the others too. Each
+    shared-risk element costs SRLG_PENALTY, so the detour uses as few of them
+    as possible (zero when the topology allows it).
     """
     out, dst = {}, path[-1]
     for i in range(len(path) - 1):
@@ -35,7 +44,16 @@ def detours(G, path, weight="delay"):
             H.remove_edge(u, v)
         if v != dst and v in H:
             H.remove_node(v)
-        d = shortest(H, u, dst, weight)
+        Z = set(link_zones(u, v)) | (SWITCH_ZONES.get(v, set()) if v != dst else set())
+        if risk_aware and Z:
+            R = H.copy()
+            for a, b, data in R.edges(data=True):
+                shared = bool(link_zones(a, b) & Z) + sum(
+                    1 for w in (a, b) if w not in (u, dst) and SWITCH_ZONES[w] & Z)
+                data["srlg"] = data.get(weight, 1) + SRLG_PENALTY * shared
+            d = shortest(R, u, dst, "srlg")
+        else:
+            d = shortest(H, u, dst, weight)
         if d:
             out[i] = d
     return out

@@ -24,13 +24,13 @@ SWITCHES = {
 
 # Each host hangs off one switch on port 1.
 HOSTS = {
-    "ctrl":   {"label": "Control Room",  "ip": "10.0.0.1", "switch": "s1", "x": 95,  "y": 60},
-    "hospA":  {"label": "Hospital A",    "ip": "10.0.0.2", "switch": "s3", "x": 905, "y": 60},
-    "hospB":  {"label": "Hospital B",    "ip": "10.0.0.3", "switch": "s7", "x": 95,  "y": 590},
-    "fire":   {"label": "Fire Station",  "ip": "10.0.0.4", "switch": "s4", "x": 60,  "y": 235},
-    "relief": {"label": "Relief Camp",   "ip": "10.0.0.5", "switch": "s9", "x": 905, "y": 590},
-    "dc":     {"label": "Data Center",   "ip": "10.0.0.6", "switch": "s6", "x": 940, "y": 235},
-    "res":    {"label": "Residential",   "ip": "10.0.0.7", "switch": "s8", "x": 500, "y": 615},
+    "ctrl":   {"label": "Control Room",  "ip": "10.0.0.1", "switch": "s1", "x": 120, "y": 30,  "kind": "ctrl"},
+    "hospA":  {"label": "Hospital A",    "ip": "10.0.0.2", "switch": "s3", "x": 880, "y": 30,  "kind": "hosp"},
+    "hospB":  {"label": "Hospital B",    "ip": "10.0.0.3", "switch": "s7", "x": 110, "y": 610, "kind": "hosp"},
+    "fire":   {"label": "Fire Station",  "ip": "10.0.0.4", "switch": "s4", "x": 15,  "y": 320, "kind": "fire"},
+    "relief": {"label": "Relief Camp",   "ip": "10.0.0.5", "switch": "s9", "x": 890, "y": 610, "kind": "camp"},
+    "dc":     {"label": "Data Center",   "ip": "10.0.0.6", "switch": "s6", "x": 985, "y": 320, "kind": "dc"},
+    "res":    {"label": "Homes",         "ip": "10.0.0.7", "switch": "s8", "x": 500, "y": 655, "kind": "home"},
 }
 for _i, (_h, _spec) in enumerate(HOSTS.items(), start=1):
     _spec["mac"] = "00:00:00:00:00:%02x" % _i
@@ -68,6 +68,42 @@ PORTS = _assign_ports()                      # (switch, neighbour) -> port on sw
 _NEIGHBOUR_ON_PORT = {(s, p): n for (s, n), p in PORTS.items()}
 DPID_TO_SWITCH = {v["dpid"]: k for k, v in SWITCHES.items()}
 IP_TO_HOST = {v["ip"]: k for k, v in HOSTS.items()}
+
+
+# Risk zones (SRLGs, shared risk link groups). The operator lists which switches
+# and fibre spans share a physical risk: the same fault line, floodplain or
+# power substation. One disaster can take all of them at once, so backups and
+# early-warning reroutes avoid the whole group, not just one link.
+# Every link that touches a zone switch is also in that zone.
+ZONES = {
+    "central": {"label": "Central fault line", "switches": ["s5"],
+                "links": [("s2", "s3"), ("s3", "s5"), ("s2", "s5")]},
+    "south":   {"label": "Southern floodplain", "switches": [],
+                "links": [("s7", "s8"), ("s8", "s9"), ("s5", "s7"), ("s4", "s7"), ("s5", "s8")]},
+    "east":    {"label": "East power substation", "switches": [],
+                "links": [("s3", "s6"), ("s5", "s6"), ("s3", "s5")]},
+}
+
+SWITCH_ZONES = {s: {z for z, v in ZONES.items() if s in v["switches"]} for s in SWITCHES}
+LINK_ZONES = {}
+for _a, _b, *_rest in LINKS:
+    LINK_ZONES[link_id(_a, _b)] = {z for z, v in ZONES.items()
+                                   if link_id(_a, _b) in {link_id(*l) for l in v["links"]}
+                                   or _a in v["switches"] or _b in v["switches"]}
+
+# where to draw each zone on the dashboard map: a circle around its members
+for _z in ZONES.values():
+    _pts = [(SWITCHES[s]["x"], SWITCHES[s]["y"]) for s in _z["switches"]]
+    _pts += [((SWITCHES[a]["x"] + SWITCHES[b]["x"]) / 2, (SWITCHES[a]["y"] + SWITCHES[b]["y"]) / 2)
+             for a, b in _z["links"]]
+    _cx = sum(p[0] for p in _pts) / len(_pts)
+    _cy = sum(p[1] for p in _pts) / len(_pts)
+    _z.update(x=round(_cx), y=round(_cy),
+              r=round(max(((p[0] - _cx) ** 2 + (p[1] - _cy) ** 2) ** 0.5 for p in _pts) + 70))
+
+
+def link_zones(a, b):
+    return LINK_ZONES.get(link_id(a, b), set())
 
 
 def port_to(switch, neighbour):

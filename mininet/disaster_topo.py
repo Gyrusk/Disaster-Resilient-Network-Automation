@@ -18,6 +18,7 @@
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -144,9 +145,10 @@ class Disasters:
                 self._netem(intf.name, "loss 0%")
         self.degraded.clear()
 
-    def scenario(self, name):
+    def scenario(self, name, lead=0.0):
+        """Schedule the damage `lead` seconds from now (the early-warning window)."""
         for delay, op, args in SCENARIOS[name]["actions"]:
-            threading.Timer(delay, self.run, (op, args)).start()
+            threading.Timer(lead + delay, self.run, (op, args)).start()
 
     def run(self, op, args):
         with self.lock:
@@ -155,7 +157,7 @@ class Disasters:
     def handle(self, cmd):
         op = cmd.get("op")
         if op == "scenario":
-            self.scenario(cmd["name"])
+            self.scenario(cmd["name"], float(cmd.get("lead", 0.0)))
         elif op == "restore":
             with self.lock:
                 self.restore()
@@ -199,6 +201,7 @@ def main():
     ap.add_argument("--userspace", action="store_true", help="OVS userspace datapath (no kernel module)")
     ap.add_argument("--no-traffic", action="store_true")
     ap.add_argument("--controller", default="127.0.0.1:6653")
+    ap.add_argument("--no-cli", action="store_true", help="run headless until Ctrl+C or SIGTERM")
     args = ap.parse_args()
     setLogLevel("info")
 
@@ -221,8 +224,17 @@ def main():
     serve_agent(disasters)
     if not args.no_traffic:
         start_traffic(net, args.scale)
-    info("*** Ready. Use the dashboard, or the Mininet CLI (try: pingall, ctrl ping hospA)\n")
-    CLI(net)
+    if args.no_cli:
+        info("*** Ready. Running without a CLI; stop with Ctrl+C\n")
+        stop = threading.Event()
+        signal.signal(signal.SIGTERM, lambda *_: stop.set())
+        try:
+            stop.wait()
+        except KeyboardInterrupt:
+            pass
+    else:
+        info("*** Ready. Use the dashboard, or the Mininet CLI (try: pingall, ctrl ping hospA)\n")
+        CLI(net)
     for h in net.hosts:
         h.cmd("pkill -f iperf")
     net.stop()

@@ -1,4 +1,4 @@
-"""Discrete-time network emulator.
+﻿"""Discrete-time network emulator.
 
 Runs the same routing, fast-failover and Q-learning code as the real
 controller, against a fluid traffic model of the topology. It lets the whole
@@ -28,7 +28,7 @@ from .netstate import NetState
 from .qrouter import QRouter
 from .routing import compile_tables, detours, endpoints, host_path, shortest
 from .scenarios import SCENARIOS
-from .topology import HOSTS, SWITCHES, link_id
+from .topology import HOSTS, PORTS, SWITCH_ZONES, SWITCHES, ZONES, link_id, link_zones
 from .traffic import CLASS_ORDER, CLASSES, FLOWS
 
 LEGACY_DETECT = (2.0, 3.0)
@@ -40,6 +40,7 @@ FF_SWITCHOVER = (0.0008, 0.003)
 LOSS_PENALTY_MS = 400.0
 QL_PERIOD = 1.0
 HYSTERESIS = 0.85
+RISK_PENALTY_MS = 200.0     # extra cost on links in a zone under early warning
 
 INF = math.inf
 
@@ -70,9 +71,14 @@ class FlowState:
 
 class Engine:
     def __init__(self, routing="dijkstra", mode="sdn", fast_failover=True, qos=True,
-                 load=1.0, seed=7, history_len=240, history_every=0.25):
+                 load=1.0, seed=7, history_len=240, history_every=0.25,
+                 risk_aware=True, early_warning=True):
         self.cfg = {"routing": routing, "mode": mode, "fast_failover": fast_failover,
-                    "qos": qos, "load": load}
+                    "qos": qos, "load": load, "risk_aware": risk_aware, "early_warning": early_warning}
+        self.risk = None                # zone under an active early warning
+        self.impact_t = None
+        self.warning = None
+        self.moved_early = 0
         self.rng = random.Random(seed)
         self.t = 0.0
         self.ns = NetState()
@@ -93,7 +99,7 @@ class Engine:
         self.acc = defaultdict(float)   # accumulators for benchmarks
         self.last_compute_ms = 0.0
         if self._ql():
-            self.qr.train(self.ns.graph(), self.link_cost, self._dests(), episodes=300)
+            self.qr.train(self._graph(), self.link_cost, self._dests(), episodes=300)
         self._route_all()
         self.log("info", "Controller up, %d flows installed" % len(self.flows))
 
@@ -110,11 +116,30 @@ class Engine:
     def log(self, kind, text, at=None):
         self.events.appendleft({"t": round(self.t if at is None else at, 3), "kind": kind, "text": text})
 
+    def _risky(self, a, b):
+        z = self.risk
+        return bool(z) and (z in link_zones(a, b) or z in SWITCH_ZONES[a] or z in SWITCH_ZONES[b])
+
+    def _graph(self):
+        """Routing graph. Under an early warning, links in the threatened zone get a
+        large cost, so paths leave the zone whenever another way exists."""
+        G = self.ns.graph()
+        if self.risk:
+            for a, b, d in G.edges(data=True):
+                if self._risky(a, b):
+                    d["delay"] += RISK_PENALTY_MS
+        return G
+
+    def _dets(self, G, path):
+        aware = self.cfg["risk_aware"] and self.cfg["mode"] == "sdn"
+        return detours(G, path, risk_aware=aware)
+
     def link_cost(self, a, b):
         L = self.ns.link(a, b)
         return (L["delay"] * L["delay_mult"]
                 + queue_ms(min(self.offered.get((a, b), 0.0), 0.95))
-                + L["loss"] * LOSS_PENALTY_MS)
+                + L["loss"] * LOSS_PENALTY_MS
+                + (RISK_PENALTY_MS if self._risky(a, b) else 0.0))
 
     def path_cost(self, path):
         return sum(self.link_cost(a, b) for a, b in zip(path, path[1:]))
@@ -128,10 +153,10 @@ class Engine:
         return shortest(G, s, d)
 
     def _route_all(self):
-        G = self.ns.graph()
+        G = self._graph()
         for fs in self.flows:
             fs.path = self._compute(fs.spec, G)
-            fs.dets = detours(G, fs.path) if fs.path else {}
+            fs.dets = self._dets(G, fs.path) if fs.path else {}
         self._compile()
 
     def _compile(self):
@@ -145,32 +170,56 @@ class Engine:
         self.cfg.update(changed)
         if not changed:
             return
+        if "risk_aware" in changed:
+            G = self._graph()
+            for fs in self.flows:
+                if fs.path:
+                    fs.dets = self._dets(G, fs.path)
         if "routing" in changed or "mode" in changed:
             if self._ql():
-                self.qr.train(self.ns.graph(), self.link_cost, self._dests(), episodes=300)
+                self.qr.train(self._graph(), self.link_cost, self._dests(), episodes=300)
                 self.log("info", "Q-learning router trained in %.0f ms" % self.qr.last_train_ms)
             self._optimize(self.t, reason="routing changed")
         self._compile()
         names = {"routing": "Routing", "mode": "Control plane", "fast_failover": "Fast-failover",
-                 "qos": "QoS queues", "load": "Traffic load"}
+                 "qos": "QoS queues", "load": "Traffic load",
+                 "risk_aware": "Risk-zone backup paths", "early_warning": "Early warning response"}
         for k, v in changed.items():
             val = ("on" if v else "off") if isinstance(v, bool) else (
                 "%d%%" % round(v * 100) if k == "load" else str(v))
             self.log("info", "%s set to %s" % (names[k], val))
 
     # ---- disasters -----------------------------------------------------
+    def _proactive(self):
+        return self.cfg["early_warning"] and self.cfg["mode"] == "sdn"
+
     def trigger(self, name):
+        """Start a disaster. If it has an early warning, impact comes `lead` seconds later
+        for every design; only designs with early warning enabled act on it."""
         sc = SCENARIOS[name]
+        warn = sc.get("warning")
+        lead = warn["lead"] if warn else 0.0
         self.scenario, self.scenario_t = name, self.t
+        self.impact_t = self.t + lead
         self.recoveries = []
-        self.log("info", "Disaster: " + sc["label"])
+        self.moved_early = 0
+        self.warning = dict(warn, zone=sc["zone"]) if warn else None
+        if warn:
+            self.log("warn", "%s: %s impact in %.0f s" % (warn["label"], sc["label"].lower(), lead))
+            if self._proactive():
+                self.risk = sc["zone"]
+                if self._ql():
+                    self.qr.train(self._graph(), self.link_cost, self._dests(), episodes=120)
+                self.moved_early = self._optimize(self.t, reason="early warning")
+        self.pending.append((self.impact_t, "impact", (sc["label"],)))
         for delay, op, args in sc["actions"]:
-            self.pending.append((self.t + delay, op, args))
+            self.pending.append((self.impact_t + delay, op, args))
         self.pending.sort(key=lambda e: e[0])
 
     def restore(self):
         self.pending = [p for p in self.pending if p[1] == "optimize"]
         self.ns.restore_all()
+        self.risk, self.warning, self.impact_t = None, None, None
         self.log("ok", "Network restored, all links and switches back up")
         self._on_change(self.t)
         self._optimize(self.t, reason="restore")
@@ -216,12 +265,15 @@ class Engine:
         elif op == "optimize":
             self._optimize(at, reason=args[0])
             return
+        elif op == "impact":
+            self.log("fail", "%s strikes" % args[0], at)
+            return
         self._on_change(at)
 
     def _on_change(self, at):
         """React to a topology change: fast-failover, controller reroute, or legacy reconvergence."""
         t0 = time.perf_counter()
-        G = self.ns.graph()
+        G = self._graph()
         if self._ql():
             self.qr.train(G, self.link_cost, self._dests(), episodes=60)
         self.last_compute_ms = (time.perf_counter() - t0) * 1000
@@ -272,7 +324,7 @@ class Engine:
                     fs.out_from = at
                 fs.out_until = at + dur
             fs.path, fs.method, fs.status = data_path, method, "recovering"
-            fs.dets = detours(G, data_path) if method != "fast-failover" else {}
+            fs.dets = self._dets(G, data_path) if method != "fast-failover" else {}
             if was_down:
                 self.log("ok", "%s: path found again after %.1f s" % (name, at - fs.down_since), at)
                 fs.down_since = None
@@ -294,7 +346,7 @@ class Engine:
 
     def _optimize(self, at, reason="", quiet=False):
         """Make-before-break move of healthy flows onto better paths (no outage)."""
-        G = self.ns.graph()
+        G = self._graph()
         moved = 0
         for fs in self.flows:
             if fs.status == "down" or not fs.path:
@@ -302,7 +354,7 @@ class Engine:
             best = self._compute(fs.spec, G)
             if best and best == fs.path:
                 if fs.method == "fast-failover" or not fs.dets:
-                    fs.dets = detours(G, best)       # re-arm the backup buckets
+                    fs.dets = self._dets(G, best)       # re-arm the backup buckets
                     if fs.method == "fast-failover":
                         fs.method = "controller optimised"
                 continue
@@ -311,7 +363,7 @@ class Engine:
             usable = self.ns.path_usable(fs.path)
             if usable and fs.method != "fast-failover" and self.path_cost(best) > HYSTERESIS * self.path_cost(fs.path):
                 continue
-            fs.path, fs.dets = best, detours(G, best)
+            fs.path, fs.dets = best, self._dets(G, best)
             if fs.method == "fast-failover":
                 fs.method = "controller optimised"
             moved += 1
@@ -319,9 +371,12 @@ class Engine:
             self._compile()
             if not quiet or reason == "learning":
                 what = {"learning": "Q-learning moved %d flow%s to lower-cost paths",
+                        "early warning": "Moved %d flow%s out of the danger zone before impact",
                         "after fast-failover": "Controller re-optimised %d detoured flow%s"}.get(
                     reason, "Re-optimised %d flow%s")
-                self.log("info", what % (moved, "" if moved == 1 else "s"), at)
+                self.log("ok" if reason == "early warning" else "info",
+                         what % (moved, "" if moved == 1 else "s"), at)
+        return moved
 
     # ---- simulation step -------------------------------------------------
     def step(self, dt):
@@ -336,7 +391,7 @@ class Engine:
                 fs.status = "ok"
         if self._ql() and self.t >= self._next_learn:
             self._next_learn = self.t + QL_PERIOD
-            self.qr.train(self.ns.graph(), self.link_cost, self._dests(), episodes=40)
+            self.qr.train(self._graph(), self.link_cost, self._dests(), episodes=40)
             self._optimize(self.t, reason="learning", quiet=True)
         if self.t >= self._next_hist:
             self._next_hist = self.t + self.history_every
@@ -393,7 +448,7 @@ class Engine:
                 fs.delivered = fs.rate * avail * survive
             fs.delivered_mbit += fs.delivered * dt
             # benchmark accumulators (only after a disaster was triggered)
-            if self.scenario_t is not None:
+            if self.impact_t is not None and t0 >= self.impact_t - 1e-9:
                 c = fs.spec.cls
                 self.acc["dem_" + c] += d * dt
                 self.acc["del_" + c] += fs.delivered * dt
@@ -427,7 +482,7 @@ class Engine:
         rec = self.recoveries
         nodes = [{"id": s, "kind": "switch", "label": v["label"], "x": v["x"], "y": v["y"],
                   "up": self.ns.switch_up[s]} for s, v in SWITCHES.items()]
-        nodes += [{"id": h, "kind": "host", "label": v["label"], "x": v["x"], "y": v["y"],
+        nodes += [{"id": h, "kind": "host", "label": v["label"], "x": v["x"], "y": v["y"], "icon": v["kind"],
                    "switch": v["switch"], "ip": v["ip"], "up": self.ns.switch_up[v["switch"]]}
                   for h, v in HOSTS.items()]
         links = []
@@ -448,6 +503,13 @@ class Engine:
             "config": dict(self.cfg),
             "scenario": self.scenario,
             "scenario_label": SCENARIOS[self.scenario]["label"] if self.scenario else None,
+            "zones": ZONES,
+            "zone": SCENARIOS[self.scenario]["zone"] if self.scenario else None,
+            "epicenter": SCENARIOS[self.scenario].get("epicenter") if self.scenario else None,
+            "warning": ({"label": self.warning["label"], "zone": self.warning["zone"],
+                         "impact_in": round(max(0.0, self.impact_t - self.t), 2),
+                         "acted": self._proactive(), "moved": self.moved_early}
+                        if self.warning and self.impact_t is not None else None),
             "nodes": nodes, "links": links, "flows": flows,
             "kpis": {
                 "critical_delivery": round(100 * ct["critical"]["delivered"] / max(ct["critical"]["demand"], 1e-9), 2),
@@ -481,6 +543,17 @@ class Engine:
                 byts = int(fs.delivered_mbit * 125000) if active else 0
                 rows.append(dict(e, name=fs.spec.name, cls=fs.spec.cls,
                                  bytes=byts, packets=byts // 1200))
+            host = next((h for h, v in HOSTS.items() if v["switch"] == s), None)
+            ports = [{"port": 1, "peer": HOSTS[host]["label"] if host else "-", "up": self.ns.switch_up[s],
+                      "tx": round(sum(f.delivered for f in self.flows
+                                      if f.path and f.path[-1] == s), 1)}] if host else []
+            for (a, b), p in sorted(PORTS.items(), key=lambda kv: kv[1]):
+                if a != s:
+                    continue
+                ports.append({"port": p, "peer": b, "up": self.ns.link_usable(a, b),
+                              "tx": round(self.util.get((a, b), 0.0) * self.ns.link(a, b)["bw"], 1),
+                              "util": round(self.util.get((a, b), 0.0), 3)})
             out[s] = {"flows": rows, "groups": tbl["groups"], "up": self.ns.switch_up[s],
-                      "label": SWITCHES[s]["label"]}
+                      "label": SWITCHES[s]["label"], "dpid": "of:%016x" % SWITCHES[s]["dpid"],
+                      "ports": ports}
         return out

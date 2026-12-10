@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT))
 from core.emulator import Engine  # noqa: E402
 from core.experiments import APPROACHES, run_all  # noqa: E402
 from core.scenarios import SCENARIOS  # noqa: E402
+from core.topology import LINKS, SWITCHES, ZONES  # noqa: E402
 
 SOURCE = os.environ.get("DRNA_SOURCE", "emulator")
 AGENT = os.environ.get("DRNA_AGENT", "http://127.0.0.1:9091")
@@ -41,12 +42,27 @@ bench = {"running": False, "progress": 0.0, "result": None, "error": None, "star
 lock = threading.Lock()
 
 
+def _live_scenario():
+    """Disaster state for live mode: the dashboard owns the timeline, Mininet does the damage."""
+    w = live.get("warning")
+    if not w:
+        return {"scenario": None, "scenario_label": None, "zone": None, "epicenter": None, "warning": None}
+    sc = SCENARIOS[w["scenario"]]
+    left = w["impact_at"] - time.time()
+    return {"scenario": w["scenario"], "scenario_label": sc["label"], "zone": sc["zone"],
+            "epicenter": sc.get("epicenter"),
+            "warning": {"label": sc["warning"]["label"], "zone": sc["zone"], "impact_in": round(max(0.0, left), 2),
+                        "acted": bool(live["config"].get("early_warning")), "moved": live.get("moved", 0)}
+            if sc.get("warning") else None}
+
+
 def snapshot():
     if SOURCE == "live":
         snap = live["snapshot"]
         if snap is None or time.time() - live["seen"] > 5:
             snap = engine.snapshot()
             snap.update(source="live-waiting", flows=[], events=[], history=[])
+        snap = dict(snap, zones=ZONES, **_live_scenario())
         return snap
     with lock:
         return engine.snapshot()
@@ -104,8 +120,13 @@ def _agent(cmd):
 @app.get("/api/meta")
 def meta():
     return {"source": SOURCE,
-            "scenarios": [{"key": k, "label": v["label"], "summary": v["summary"]} for k, v in SCENARIOS.items()],
-            "approaches": [{"key": k, "label": v["label"]} for k, v in APPROACHES.items()]}
+            "scenarios": [{"key": k, "label": v["label"], "summary": v["summary"], "zone": v["zone"],
+                           "warning": v.get("warning")} for k, v in SCENARIOS.items()],
+            "approaches": [{"key": k, "label": v["label"]} for k, v in APPROACHES.items()],
+            "zoneLabel": {k: v["label"] for k, v in ZONES.items()},
+            "zoneSwitches": {k: sorted(set(v["switches"]) | {s for l in v["links"] for s in l}) for k, v in ZONES.items()},
+            "sw": {k: {"x": v["x"], "y": v["y"], "label": v["label"]} for k, v in SWITCHES.items()},
+            "links": [[a, b] for a, b, *_ in LINKS]}
 
 
 @app.get("/api/state")
@@ -115,7 +136,8 @@ def state():
 
 @app.post("/api/config")
 def config(body: dict):
-    allowed = {k: body[k] for k in ("routing", "mode", "fast_failover", "qos", "load") if k in body}
+    allowed = {k: body[k] for k in ("routing", "mode", "fast_failover", "qos", "load",
+                                    "risk_aware", "early_warning") if k in body}
     if "load" in allowed:
         allowed["load"] = max(0.3, min(2.0, float(allowed["load"])))
     if SOURCE == "live":
@@ -132,7 +154,11 @@ def disaster(body: dict):
     if name not in SCENARIOS:
         raise HTTPException(400, "unknown scenario")
     if SOURCE == "live":
-        return _agent({"op": "scenario", "name": name})
+        warn = SCENARIOS[name].get("warning")
+        lead = warn["lead"] if warn else 0.0
+        live["warning"] = {"scenario": name, "zone": SCENARIOS[name]["zone"], "impact_at": time.time() + lead,
+                           "id": time.time()}
+        return _agent({"op": "scenario", "name": name, "lead": lead})
     with lock:
         engine.trigger(name)
     return {"ok": True}
@@ -141,6 +167,7 @@ def disaster(body: dict):
 @app.post("/api/restore")
 def restore():
     if SOURCE == "live":
+        live["warning"] = None
         return _agent({"op": "restore"})
     with lock:
         engine.restore()
@@ -199,9 +226,12 @@ def benchmark_status():
 def ingest(body: dict):
     """Called by the controller every second; the reply carries the dashboard's config."""
     live["tables"] = body.pop("tables", live["tables"])
+    live["moved"] = body.pop("moved_early", live.get("moved", 0))
     live["snapshot"] = body
     live["seen"] = time.time()
-    return {"config": live["config"]}
+    w = live.get("warning")
+    return {"config": live["config"],
+            "warning": {"id": w["id"], "zone": w["zone"], "scenario": w["scenario"]} if w else None}
 
 
 @app.websocket("/ws")

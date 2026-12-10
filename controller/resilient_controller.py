@@ -48,13 +48,16 @@ except ImportError:  # maintained fork
 from core.netstate import NetState  # noqa: E402
 from core.qrouter import QRouter  # noqa: E402
 from core.routing import compile_tables, detours, endpoints, host_path, shortest  # noqa: E402
-from core.topology import DPID_TO_SWITCH, HOST_PORT, HOSTS, SWITCHES, neighbour_on_port, port_to  # noqa: E402
+from core.topology import (DPID_TO_SWITCH, HOST_PORT, HOSTS, PORTS, SWITCH_ZONES, SWITCHES,  # noqa: E402
+                           link_zones, neighbour_on_port, port_to)
 from core.traffic import FLOWS  # noqa: E402
 
 DASHBOARD = os.environ.get("DRNA_DASHBOARD", "http://127.0.0.1:8000")
 SCALE = float(os.environ.get("DRNA_SCALE", "1.0"))     # must match mininet --scale
 COOKIE_BASE = 0xD7A0000
 LOSS_PENALTY_MS = 400.0
+RISK_PENALTY_MS = 200.0
+WIRE_TO_PAYLOAD = 1470.0 / 1512.0
 
 
 class ResilientController(BaseApp):
@@ -62,7 +65,9 @@ class ResilientController(BaseApp):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.cfg = {"routing": "dijkstra", "mode": "sdn", "fast_failover": True, "qos": True, "load": 1.0}
+        self.cfg = {"routing": "dijkstra", "mode": "sdn", "fast_failover": True, "qos": True, "load": 1.0,
+                    "risk_aware": True, "early_warning": True}
+        self.risk, self.warn_id, self.moved_early = None, None, 0
         self.dps = {}
         self.ns = NetState()
         for s in self.ns.switch_up:
@@ -71,12 +76,14 @@ class ResilientController(BaseApp):
         self.paths = {f.id: None for f in FLOWS}
         self.dets = {f.id: {} for f in FLOWS}
         self.installed = {s: {"flows": {}, "groups": {}} for s in SWITCHES}
-        self.events = deque(maxlen=150)
+        self.evlog = deque(maxlen=150)
         self.history = deque(maxlen=240)
         self.t0 = time.time()
         self.port_prev, self.port_rate = {}, {}       # (sw, port) -> (tx_bytes, rx_bytes, t) / (tx_bps, rx_bps)
         self.flow_prev, self.flow_rate = {}, {}       # flow id -> bytes / Mbps delivered
         self.loss = {}                                # directed (a, b) -> measured loss
+        self.port_up = {}                             # (sw, port) -> last reported state
+        self.pkts = {}                                # (sw, prio, in_port, src, dst) -> packet count
         self.recoveries = []
         hub.spawn(self._stats_loop)
         hub.spawn(self._report_loop)
@@ -87,14 +94,28 @@ class ResilientController(BaseApp):
         return round(time.time() - self.t0, 2)
 
     def log(self, kind, text):
-        self.events.appendleft({"t": self.now(), "kind": kind, "text": text})
+        self.evlog.appendleft({"t": self.now(), "kind": kind, "text": text})
         self.logger.info("[%s] %s", kind, text)
 
     def link_cost(self, a, b):
         L = self.ns.link(a, b)
         util = self._util(a, b)
         q = 0.8 * min(util, 0.95) / (1 - min(util, 0.95))
-        return L["delay"] + q + self.loss.get((a, b), 0.0) * LOSS_PENALTY_MS
+        return (L["delay"] + q + self.loss.get((a, b), 0.0) * LOSS_PENALTY_MS
+                + (RISK_PENALTY_MS if self._risky(a, b) else 0.0))
+
+    def _risky(self, a, b):
+        z = self.risk
+        return bool(z) and (z in link_zones(a, b) or z in SWITCH_ZONES[a] or z in SWITCH_ZONES[b])
+
+    def _graph(self):
+        """Routing graph; under an early warning, links in the threatened zone cost extra."""
+        G = self.ns.graph()
+        if self.risk:
+            for a, b, d in G.edges(data=True):
+                if self._risky(a, b):
+                    d["delay"] += RISK_PENALTY_MS
+        return G
 
     def _util(self, a, b):
         bps = self.port_rate.get((a, port_to(a, b)), (0, 0))[0]
@@ -146,16 +167,21 @@ class ResilientController(BaseApp):
             return
         down = bool(msg.desc.state & ofp.OFPPS_LINK_DOWN) or bool(msg.desc.config & ofp.OFPPC_PORT_DOWN) \
             or msg.reason == ofp.OFPPR_DELETE
-        if self.ns.link(sw, nbr)["up"] == (not down):
+        # a link is up only when the ports at both ends say so; the two ends report
+        # separately and in any order, so one stale "up" must not revive a dead link
+        self.port_up[(sw, msg.desc.port_no)] = not down
+        up = self.port_up.get((sw, port_to(sw, nbr)), True) and self.port_up.get((nbr, port_to(nbr, sw)), True)
+        if self.ns.link(sw, nbr)["up"] == up:
             return
-        self.ns.set_link(sw, nbr, not down)
+        self.ns.set_link(sw, nbr, up)
+        down = not up
         self.log("fail" if down else "ok", "Link %s-%s %s (PortStatus from %s)" % (sw, nbr, "down" if down else "up", sw))
         self.reroute("link %s-%s" % (sw, nbr), t_rx)
 
     # ------------------------------------------------------------ routing
     def reroute(self, cause, t_rx=None):
         t0 = t_rx or time.perf_counter()
-        G = self.ns.graph()
+        G = self._graph()
         if self.cfg["routing"] == "qlearning":
             dests = sorted({endpoints(f)[1] for f in FLOWS})
             self.qr.train(G, self.link_cost, dests, episodes=60 if self.qr.total_episodes else 300)
@@ -172,9 +198,12 @@ class ResilientController(BaseApp):
                         self.link_cost(a, b) for a, b in zip(old, old[1:])):
                     continue
             self.paths[f.id] = new
-            self.dets[f.id] = detours(G, new) if new else {}
+            self.dets[f.id] = detours(G, new, risk_aware=self.cfg["risk_aware"]) if new else {}
             changed.append((f, broken))
         self.install()
+        if cause == "early warning":
+            self.moved_early = sum(1 for f, broken in changed if not broken)
+            self.log("ok", "Moved %d flows out of the danger zone before impact" % self.moved_early)
         ms = (time.perf_counter() - t0) * 1000
         for f, broken in changed:
             if self.paths[f.id] is None:
@@ -276,30 +305,35 @@ class ResilientController(BaseApp):
     @set_ev_cls(ofp_event.EventOFPFlowStatsReply, MAIN_DISPATCHER)
     def flow_stats(self, ev):
         sw = DPID_TO_SWITCH.get(ev.msg.datapath.id)
-        t = time.time()
         for st in ev.msg.body:
+            t = st.duration_sec + st.duration_nsec * 1e-9     # the switch's own clock for this entry
             i = st.cookie - COOKIE_BASE
             if not 1 <= i <= len(FLOWS):
                 continue
+            m = st.match
+            self.pkts[(sw, st.priority, m.get("in_port"), m.get("ipv4_src"), m.get("ipv4_dst"))] = st.packet_count
             f = FLOWS[i - 1]
             if endpoints(f)[1] != sw:
                 continue                      # count delivery at the egress switch only
             key = (f.id, st.match.get("in_port"))
             prev = self.flow_prev.get(key)
             self.flow_prev[key] = (st.byte_count, t)
-            if prev and t > prev[1]:
-                rate = (st.byte_count - prev[0]) * 8 / (t - prev[1]) / 1e6 / SCALE
-                self.flow_rate[key] = rate
+            if prev and t > prev[1] + 0.2:
+                # bytes on the wire include 42 B of Ethernet/IP/UDP headers per 1470 B iperf datagram
+                rate = (st.byte_count - prev[0]) * 8 / (t - prev[1]) / 1e6 / SCALE * WIRE_TO_PAYLOAD
+                self.flow_rate[key] = (rate, time.time())
 
     # ------------------------------------------------------------ dashboard
     def _flow_delivered(self, fid):
-        return sum(v for (f, _), v in self.flow_rate.items() if f == fid)
+        now = time.time()
+        return sum(r for (f, _), (r, seen) in self.flow_rate.items() if f == fid and now - seen < 2.5)
 
     def snapshot(self):
         flows, ct = [], {}
         for f in FLOWS:
             path = self.paths[f.id]
-            rate = self._flow_delivered(f.id)
+            # iperf overshoots its -b target by a few %, so cap at demand to keep delivery <= 100 %
+            rate = min(self._flow_delivered(f.id), f.mbps * self.cfg["load"])
             lat = sum(self.ns.eff_delay(a, b) for a, b in zip(path, path[1:])) + 0.1 if path else 0
             flows.append({"id": f.id, "name": f.name, "src": f.src, "dst": f.dst, "cls": f.cls,
                           "demand": f.mbps * self.cfg["load"], "rate": round(rate, 2), "latency": round(lat, 2),
@@ -312,7 +346,7 @@ class ResilientController(BaseApp):
                              "best": ct["best"][0], "critical_demand": ct["critical"][1], "critical_latency": 0})
         nodes = [{"id": s, "kind": "switch", "label": v["label"], "x": v["x"], "y": v["y"], "up": self.ns.switch_up[s]}
                  for s, v in SWITCHES.items()]
-        nodes += [{"id": h, "kind": "host", "label": v["label"], "x": v["x"], "y": v["y"], "switch": v["switch"],
+        nodes += [{"id": h, "kind": "host", "label": v["label"], "x": v["x"], "y": v["y"], "switch": v["switch"], "icon": v["kind"],
                    "ip": v["ip"], "up": self.ns.switch_up[v["switch"]]} for h, v in HOSTS.items()]
         links = [{"id": L["id"], "a": L["a"], "b": L["b"], "bw": L["bw"], "kind": L["kind"],
                   "up": self.ns.link_usable(L["a"], L["b"]), "cut": not L["up"],
@@ -326,9 +360,18 @@ class ResilientController(BaseApp):
         for s in SWITCHES:
             t = getattr(self, "tables", {}).get(s, {"flows": [], "groups": []})
             tables[s] = {"flows": [dict(e, name=next(f.name for f in FLOWS if f.id == e["flow"]),
-                                        cls=next(f.cls for f in FLOWS if f.id == e["flow"]), packets=0)
+                                        cls=next(f.cls for f in FLOWS if f.id == e["flow"]),
+                                        packets=self.pkts.get((s, e["priority"], e["match"]["in_port"],
+                                                               e["match"]["ipv4_src"], e["match"]["ipv4_dst"]), 0))
                                    for e in t["flows"]],
-                         "groups": t["groups"], "up": self.ns.switch_up[s], "label": SWITCHES[s]["label"]}
+                         "groups": t["groups"], "up": self.ns.switch_up[s], "label": SWITCHES[s]["label"],
+                         "dpid": "of:%016x" % SWITCHES[s]["dpid"],
+                         "ports": [{"port": HOST_PORT, "peer": h, "up": self.ns.switch_up[s],
+                                    "tx": round(self.port_rate.get((s, HOST_PORT), (0, 0))[0] / 1e6 / SCALE, 1)}
+                                   for h, v in HOSTS.items() if v["switch"] == s] +
+                                  [{"port": p, "peer": b, "up": self.ns.link_usable(a, b),
+                                    "tx": round(self.port_rate.get((a, p), (0, 0))[0] / 1e6 / SCALE, 1)}
+                                   for (a, b), p in sorted(PORTS.items(), key=lambda kv: kv[1]) if a == s]}
         return {
             "source": "live", "t": self.now(), "config": self.cfg, "scenario": None, "scenario_label": None,
             "nodes": nodes, "links": links, "flows": flows,
@@ -344,7 +387,8 @@ class ResilientController(BaseApp):
             },
             "learning": {"episodes": self.qr.total_episodes, "last_train_ms": round(self.qr.last_train_ms, 1)}
             if self.cfg["routing"] == "qlearning" else None,
-            "events": list(self.events)[:40], "history": list(self.history), "tables": tables,
+            "events": list(self.evlog)[:40], "history": list(self.history), "tables": tables,
+            "moved_early": self.moved_early,
         }
 
     def _report_loop(self):
@@ -355,13 +399,29 @@ class ResilientController(BaseApp):
                 req = urllib.request.Request(DASHBOARD + "/api/live/ingest", data=body,
                                              headers={"Content-Type": "application/json"})
                 with urllib.request.urlopen(req, timeout=2) as r:
-                    cfg = json.loads(r.read()).get("config", {})
+                    reply = json.loads(r.read())
+                    cfg = reply.get("config", {})
+                    self._on_warning(reply.get("warning"))
             except Exception as exc:  # noqa: BLE001
                 self.logger.debug("dashboard unreachable: %s", exc)
                 continue
-            changed = {k: cfg[k] for k in ("routing", "fast_failover", "qos", "load")
+            changed = {k: cfg[k] for k in ("routing", "fast_failover", "qos", "load", "risk_aware", "early_warning")
                        if k in cfg and cfg[k] != self.cfg[k]}
             if changed:
                 self.cfg.update(changed)
                 self.log("info", "Dashboard changed " + ", ".join("%s=%s" % kv for kv in changed.items()))
                 self.reroute("config change")
+
+    def _on_warning(self, w):
+        """Early warning relayed by the dashboard: steer traffic out of the zone before impact."""
+        wid = w["id"] if w else None
+        if wid == self.warn_id:
+            return
+        self.warn_id = wid
+        if w and self.cfg["early_warning"] and w.get("zone"):
+            self.risk = w["zone"]
+            self.log("warn", "Early warning for %s: zone %s at risk" % (w["scenario"], w["zone"]))
+            self.reroute("early warning")
+        elif not w and self.risk:
+            self.risk, self.moved_early = None, 0
+            self.reroute("warning cleared")

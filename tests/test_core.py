@@ -9,7 +9,7 @@ from core.emulator import Engine  # noqa: E402
 from core.netstate import NetState  # noqa: E402
 from core.qrouter import QRouter  # noqa: E402
 from core.routing import compile_tables, detours, shortest  # noqa: E402
-from core.topology import LINKS, PORTS, SWITCHES  # noqa: E402
+from core.topology import LINKS, PORTS, SWITCHES, link_zones  # noqa: E402
 from core.traffic import FLOWS  # noqa: E402
 
 
@@ -62,10 +62,32 @@ class EmulatorTests(unittest.TestCase):
         self.assertTrue(all(f.status == "ok" for f in e.flows))
 
     def test_failover_faster_than_legacy(self):
-        ff = self.run_quake(fast_failover=True)
-        legacy = self.run_quake(mode="legacy")
+        # early warning off, so flows actually break and recoveries can be timed
+        ff = self.run_quake(fast_failover=True, early_warning=False)
+        legacy = self.run_quake(mode="legacy", early_warning=False)
         mean = lambda e: sum(r["ms"] for r in e.recoveries) / len(e.recoveries)
+        self.assertTrue(ff.recoveries and legacy.recoveries)
         self.assertLess(mean(ff) * 50, mean(legacy))
+
+    def test_early_warning_moves_flows_before_impact(self):
+        e = Engine()
+        e.step(0.05)
+        e.trigger("earthquake")
+        e.step(0.05)                                  # warning issued, quake not yet here
+        self.assertGreater(e.moved_early, 0)
+        self.assertTrue(e.ns.switch_up["s5"])
+        for f in e.flows:                             # nobody routes through the fault zone
+            self.assertNotIn("s5", f.path or [])
+        for _ in range(100):
+            e.step(0.05)
+        self.assertFalse(e.ns.switch_up["s5"])
+        self.assertFalse(e.recoveries)                # nothing broke, so nothing to recover
+        self.assertTrue(all(f.status == "ok" for f in e.flows))
+
+    def test_no_early_warning_means_disruptions(self):
+        e = self.run_quake(early_warning=False)
+        self.assertEqual(e.moved_early, 0)
+        self.assertTrue(e.recoveries)
 
     def test_qos_protects_emergency_traffic(self):
         on = self.run_quake(qos=True).snapshot()["kpis"]["critical_delivery"]
@@ -73,6 +95,21 @@ class EmulatorTests(unittest.TestCase):
         self.assertGreaterEqual(on, 99.0)
         self.assertGreater(on, off)
 
+
+class RiskZoneTests(unittest.TestCase):
+    def test_zone_membership(self):
+        self.assertIn("central", link_zones("s1", "s5"))      # touches zone switch s5
+        self.assertIn("south", link_zones("s7", "s8"))         # listed link
+        self.assertNotIn("central", link_zones("s1", "s2"))    # outer ring, north-west
+
+    def test_risk_aware_detour_avoids_shared_risk(self):
+        G = NetState().graph()
+        path = ["s6", "s3"]                                    # a hop inside the east power zone
+        plain = detours(G, path)[0]
+        aware = detours(G, path, risk_aware=True)[0]
+        zone = lambda p: sum("east" in link_zones(a, b) for a, b in zip(p, p[1:]))
+        self.assertGreater(zone(plain), 0)                      # shortest backup shares the risk
+        self.assertEqual(zone(aware), 0)                        # risk-aware backup does not
 
 if __name__ == "__main__":
     unittest.main()

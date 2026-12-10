@@ -20,12 +20,14 @@ function Save-Shot($name, $url, $w, $h) {
 }
 
 Invoke-Api "/api/restore" @{}
-Invoke-Api "/api/config" @{ routing = "dijkstra"; mode = "sdn"; fast_failover = $true; qos = $true; load = 1.0 }
+Invoke-Api "/api/config" @{ routing = "dijkstra"; mode = "sdn"; fast_failover = $true; qos = $true; risk_aware = $true; early_warning = $true; load = 1.0 }
 Start-Sleep 2
-Save-Shot "network.png" "$base/" 1440 900
-Save-Shot "flowtables.png" "$base/#tables" 1440 900
+Save-Shot "city.png" "$base/" 1440 900
+Save-Shot "openflow.png" "$base/#openflow" 1440 900
 
 Invoke-Api "/api/disaster" @{ scenario = "earthquake" }
+Start-Sleep 1
+Save-Shot "warning.png" "$base/" 1440 900
 Start-Sleep 3
 Save-Shot "earthquake.png" "$base/" 1440 900
 Invoke-Api "/api/restore" @{}
