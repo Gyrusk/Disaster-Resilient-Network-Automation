@@ -1,0 +1,4 @@
+# Live mode, inside WSL2 / Ubuntu, in addition to requirements.txt
+# os-ken is the maintained fork of Ryu and works on current Python versions.
+os-ken>=2.8
+networkx>=3.0

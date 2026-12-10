@@ -1,0 +1,8 @@
+.venv/
+.venv-linux/
+venv/
+__pycache__/
+*.pyc
+.claude/
+brag-output/work/
+*.log

@@ -1,0 +1,269 @@
+{
+ "headline": "Fast-failover SDN restored traffic 452x faster than OSPF-style convergence and delivered 99.3% of emergency traffic during disasters",
+ "kpis": [
+  {
+   "value": "6.2",
+   "unit": "ms",
+   "label": "Mean recovery",
+   "note": "Fast-failover groups switch locally, with no controller round trip"
+  },
+  {
+   "value": "452",
+   "unit": "x",
+   "label": "Faster than OSPF",
+   "note": "Legacy routing waits 2.8 s on average for dead timers"
+  },
+  {
+   "value": "99.3",
+   "unit": "%",
+   "label": "Emergency delivered",
+   "note": "Versus 91.1% for reactive SDN and 78.0% for OSPF"
+  },
+  {
+   "value": "92",
+   "unit": "%",
+   "label": "Emergency loss avoided",
+   "note": "Priority queues give emergency flows the bandwidth first"
+  }
+ ],
+ "approaches": [
+  {
+   "key": "legacy",
+   "label": "Legacy OSPF"
+  },
+  {
+   "key": "reactive",
+   "label": "SDN reactive"
+  },
+  {
+   "key": "resilient",
+   "label": "SDN + failover + QoS"
+  },
+  {
+   "key": "rl",
+   "label": "SDN + failover + QoS + RL"
+  }
+ ],
+ "designs": [
+  {
+   "key": "legacy",
+   "label": "Legacy OSPF",
+   "plain": "Traditional routing, no SDN",
+   "recovery_ms": 2789.0,
+   "critical_delivery": 78.04,
+   "critical_latency": 18.18
+  },
+  {
+   "key": "reactive",
+   "label": "SDN reactive",
+   "plain": "SDN controller recomputes paths",
+   "recovery_ms": 13.67,
+   "critical_delivery": 91.14,
+   "critical_latency": 19.2
+  },
+  {
+   "key": "resilient",
+   "label": "SDN + failover + QoS",
+   "plain": "Our design: backup paths in switches + priority queues",
+   "recovery_ms": 6.17,
+   "critical_delivery": 99.28,
+   "critical_latency": 8.94
+  },
+  {
+   "key": "rl",
+   "label": "SDN + failover + QoS + RL",
+   "plain": "Our design + Q-learning routing",
+   "recovery_ms": 6.03,
+   "critical_delivery": 99.91,
+   "critical_latency": 9.17
+  }
+ ],
+ "scenarios": [
+  {
+   "key": "earthquake",
+   "label": "Earthquake, central district"
+  },
+  {
+   "key": "flood",
+   "label": "Flood, southern zone"
+  },
+  {
+   "key": "power",
+   "label": "Power outage, east grid"
+  },
+  {
+   "key": "cascade",
+   "label": "Cascading failures"
+  }
+ ],
+ "table": {
+  "earthquake": {
+   "legacy": {
+    "recovery_ms": 2795.021,
+    "critical_recovery_ms": 2807.791,
+    "affected": 11,
+    "critical_delivery": 49.502,
+    "standard_delivery": 64.39,
+    "best_delivery": 51.088,
+    "loss": 46.977,
+    "critical_latency": 47.767
+   },
+   "reactive": {
+    "recovery_ms": 13.887,
+    "critical_recovery_ms": 14.176,
+    "affected": 11,
+    "critical_delivery": 77.632,
+    "standard_delivery": 99.827,
+    "best_delivery": 76.8,
+    "loss": 18.658,
+    "critical_latency": 48.185
+   },
+   "resilient": {
+    "recovery_ms": 4.409,
+    "critical_recovery_ms": 5.815,
+    "affected": 11,
+    "critical_delivery": 99.893,
+    "standard_delivery": 99.974,
+    "best_delivery": 61.525,
+    "loss": 18.565,
+    "critical_latency": 19.625
+   },
+   "rl": {
+    "recovery_ms": 1.991,
+    "critical_recovery_ms": 2.014,
+    "affected": 11,
+    "critical_delivery": 99.972,
+    "standard_delivery": 99.974,
+    "best_delivery": 61.525,
+    "loss": 18.539,
+    "critical_latency": 19.634
+   }
+  },
+  "flood": {
+   "legacy": {
+    "recovery_ms": 0.0,
+    "critical_recovery_ms": 0.0,
+    "affected": 0,
+    "critical_delivery": 97.333,
+    "standard_delivery": 100.0,
+    "best_delivery": 100.0,
+    "loss": 0.889,
+    "critical_latency": 5.932
+   },
+   "reactive": {
+    "recovery_ms": 0.0,
+    "critical_recovery_ms": 0.0,
+    "affected": 0,
+    "critical_delivery": 97.333,
+    "standard_delivery": 100.0,
+    "best_delivery": 100.0,
+    "loss": 0.889,
+    "critical_latency": 5.932
+   },
+   "resilient": {
+    "recovery_ms": 0.0,
+    "critical_recovery_ms": 0.0,
+    "affected": 0,
+    "critical_delivery": 97.333,
+    "standard_delivery": 100.0,
+    "best_delivery": 100.0,
+    "loss": 0.889,
+    "critical_latency": 5.213
+   },
+   "rl": {
+    "recovery_ms": 0.0,
+    "critical_recovery_ms": 0.0,
+    "affected": 0,
+    "critical_delivery": 99.778,
+    "standard_delivery": 100.0,
+    "best_delivery": 100.0,
+    "loss": 0.074,
+    "critical_latency": 6.128
+   }
+  },
+  "power": {
+   "legacy": {
+    "recovery_ms": 2794.667,
+    "critical_recovery_ms": 2998.006,
+    "affected": 5,
+    "critical_delivery": 76.821,
+    "standard_delivery": 67.775,
+    "best_delivery": 64.958,
+    "loss": 30.566,
+    "critical_latency": 13.948
+   },
+   "reactive": {
+    "recovery_ms": 13.783,
+    "critical_recovery_ms": 15.738,
+    "affected": 5,
+    "critical_delivery": 89.675,
+    "standard_delivery": 99.855,
+    "best_delivery": 83.925,
+    "loss": 11.208,
+    "critical_latency": 17.469
+   },
+   "resilient": {
+    "recovery_ms": 12.063,
+    "critical_recovery_ms": 15.742,
+    "affected": 5,
+    "critical_delivery": 99.911,
+    "standard_delivery": 99.898,
+    "best_delivery": 76.838,
+    "loss": 11.201,
+    "critical_latency": 6.13
+   },
+   "rl": {
+    "recovery_ms": 14.063,
+    "critical_recovery_ms": 18.34,
+    "affected": 5,
+    "critical_delivery": 99.896,
+    "standard_delivery": 99.878,
+    "best_delivery": 76.825,
+    "loss": 11.215,
+    "critical_latency": 6.129
+   }
+  },
+  "cascade": {
+   "legacy": {
+    "recovery_ms": 2777.316,
+    "critical_recovery_ms": 2669.397,
+    "affected": 4,
+    "critical_delivery": 88.483,
+    "standard_delivery": 84.495,
+    "best_delivery": 100.0,
+    "loss": 6.71,
+    "critical_latency": 5.061
+   },
+   "reactive": {
+    "recovery_ms": 13.334,
+    "critical_recovery_ms": 12.322,
+    "affected": 4,
+    "critical_delivery": 99.939,
+    "standard_delivery": 99.918,
+    "best_delivery": 100.0,
+    "loss": 0.036,
+    "critical_latency": 5.234
+   },
+   "resilient": {
+    "recovery_ms": 2.024,
+    "critical_recovery_ms": 1.808,
+    "affected": 4,
+    "critical_delivery": 99.991,
+    "standard_delivery": 99.987,
+    "best_delivery": 100.0,
+    "loss": 0.005,
+    "critical_latency": 4.78
+   },
+   "rl": {
+    "recovery_ms": 2.024,
+    "critical_recovery_ms": 1.808,
+    "affected": 4,
+    "critical_delivery": 99.991,
+    "standard_delivery": 99.987,
+    "best_delivery": 100.0,
+    "loss": 0.005,
+    "critical_latency": 4.78
+   }
+  }
+ }
+}

@@ -1,0 +1,1 @@
+An earthquake takes out the core switch, and 11 flows reroute in 3.1 ms. Resilient Net is a self-healing SDN: OpenFlow fast-failover groups keep a backup port in every switch, priority queues put ambulances ahead of Netflix, and a Q-learning router steers around flooded links. 452x faster recovery than OSPF-style routing. github.com/Gyrusk/Disaster-Resilient-Network-Automation
