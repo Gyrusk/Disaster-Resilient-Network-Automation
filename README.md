@@ -66,21 +66,42 @@ New to the project? Read the [project guide (PDF)](docs/Disaster_Resilient_Netwo
 | Power outage | Grid instability alert, 2 s | Links on the east substation's side |
 | Cascade | none | Four links fail one after another, 1.5 s apart |
 
-## Install and run
+## Quick start (plug and play)
 
-You only need Python 3.10 or newer for the dashboard and the built-in emulator. They run on Windows, macOS or Linux.
+You only need **Python 3.10 or newer** and an internet connection for the first run. No Mininet, WSL or admin rights: the dashboard runs a built-in emulator on Windows, macOS or Linux.
+
+**Windows (PowerShell):**
 
 ```powershell
 git clone https://github.com/Gyrusk/Disaster-Resilient-Network-Automation.git
 cd Disaster-Resilient-Network-Automation
+powershell -ExecutionPolicy Bypass -File scripts\run_dashboard.ps1
+```
+
+**macOS / Linux:**
+
+```bash
+git clone https://github.com/Gyrusk/Disaster-Resilient-Network-Automation.git
+cd Disaster-Resilient-Network-Automation
+bash scripts/run_dashboard.sh
+```
+
+The first run creates `.venv` and installs the requirements (about a minute), then opens **http://localhost:8000**. Later runs start straight away. Press **Ctrl+C** to stop. If port 8000 is busy, pass another one: `-Port 8001` on Windows, `bash scripts/run_dashboard.sh 8001` elsewhere.
+
+**Using Claude Code?** Just say: *"Clone https://github.com/Gyrusk/Disaster-Resilient-Network-Automation and run the demo."* [CLAUDE.md](CLAUDE.md) tells it how.
+
+**Demo in two minutes:** on **Live demo**, pick **Earthquake** and press **Start disaster**: traffic leaves the danger area during the warning and nothing is cut. Then open **Change the network**, turn **Early warning** off and run it again to see the backups take over instead. **Reset** brings everything back.
+
+<details><summary>Manual install (without the script)</summary>
+
+```powershell
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 .venv\Scripts\python -m uvicorn dashboard.server:app --port 8000
 ```
 
 On macOS or Linux, use `.venv/bin/` instead of `.venv\Scripts\`.
-
-Open **http://localhost:8000**. Pick a disaster and press **Start disaster**. **Reset** brings everything back. **Advanced: turn features off** lets you switch off early warning, instant backups (fast-failover), safe backups (risk zones) or emergency-first queues (QoS) to see what each one adds.
+</details>
 
 ### Emulator or live mode: where the traffic comes from
 
