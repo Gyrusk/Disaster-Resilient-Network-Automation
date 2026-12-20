@@ -41,6 +41,14 @@ live = {"snapshot": None, "tables": {}, "config": dict(engine.cfg), "seen": 0.0}
 bench = {"running": False, "progress": 0.0, "result": None, "error": None, "started": None, "seconds": None}
 lock = threading.Lock()
 
+# Show the saved benchmark straight away, so the Results tab is never empty.
+_saved = ROOT / "docs" / "benchmark_results.json"
+if _saved.exists():
+    try:
+        bench["result"] = json.loads(_saved.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+
 
 def _live_scenario():
     """Disaster state for live mode: the dashboard owns the timeline, Mininet does the damage."""
@@ -104,7 +112,7 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 def _agent(cmd):

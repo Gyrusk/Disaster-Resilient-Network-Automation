@@ -19,10 +19,12 @@ An SDN controller for a city network that **sees the disaster coming and routes 
 
 Three tabs:
 
-| City | Results | OpenFlow |
+| Simulator | Results | Inside a switch |
 |---|---|---|
-| ![City](docs/images/city.png) | ![Results](docs/images/results.png) | ![OpenFlow](docs/images/openflow.png) |
-| The live map. Pick a disaster and press **Trigger**, or click any link or switch to break it. | The benchmark: 4 disasters × 5 designs × 3 runs, 6 charts. | The real flow rules and fast-failover groups on each switch, with port state and packet counters. |
+| ![Simulator](docs/guide/img/sim_normal.png) | ![Results](docs/guide/img/results_top.png) | ![Inside a switch](docs/guide/img/switch_top.png) |
+| The live map. Pick a disaster and press **Start disaster**, or click any cable or switch to break it. A four-step story explains what the network is doing. | The benchmark: 4 disasters × 5 designs × 3 runs. The saved results load straight away. | The real OpenFlow rules and fast-failover groups ("backup plans") on each switch, explained in plain words. |
+
+New to the project? Read the [project guide (PDF)](docs/Disaster_Resilient_Network_Automation_Project_Guide.pdf).
 
 | After the earthquake | Flood with Q-learning |
 |---|---|
@@ -60,7 +62,7 @@ python -m venv .venv
 
 On macOS or Linux, use `.venv/bin/` instead of `.venv\Scripts\`.
 
-Open **http://localhost:8000**. Pick a disaster and press **Trigger**. **Restore** brings everything back. **Network design** lets you switch off fast-failover, QoS, risk-aware backups or early warning to see what each one adds.
+Open **http://localhost:8000**. Pick a disaster and press **Start disaster**. **Reset** brings everything back. **Advanced: turn features off** lets you switch off early warning, instant backups (fast-failover), safe backups (risk zones) or emergency-first queues (QoS) to see what each one adds.
 
 ### Emulator or live mode: where the traffic comes from
 

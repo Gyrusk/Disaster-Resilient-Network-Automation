@@ -4,6 +4,7 @@
   const $ = (s) => document.querySelector(s);
   const fmt = (v, d = 1) => (v == null || isNaN(v) ? "-" : Number(v).toFixed(d));
   const ms = (v) => (v == null ? "-" : v >= 1000 ? fmt(v / 1000, 2) + " s" : fmt(v, v < 10 ? 1 : 0) + " ms");
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const api = (path, body) => fetch(path, body === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
   const C = { net: "#1d5f8a", red: "#c2412d", amber: "#b7791f", green: "#2e7d4f", ink: "#22282b", ink3: "#8b9396",
@@ -15,6 +16,14 @@
     power: '<path d="M10 1L4 10h5l-2 7 7-10H9z" fill="currentColor"/>',
     cascade: '<path d="M2 4h4v4H2zM8 8h4v4H8zM14 12h3v4h-3z" fill="currentColor"/>',
   };
+  // plain-language versions of core/scenarios.py
+  const DIS_PLAIN = {
+    earthquake: "The central switch is destroyed and one cable is cut. A 3-second warning comes first.",
+    flood: "Water cuts two cables in the south and makes two more unreliable. A 3-second warning comes first.",
+    power: "Two cables in the east lose power. A 2-second warning comes first.",
+    cascade: "Four cables break one after another, 1.5 s apart. There is no warning.",
+  };
+  const CLASS_NAME = { critical: "Emergency", standard: "Important", best: "Everyday" };
 
   let snap = null, meta = null, tab = "city", picked = "earthquake";
   Chart.defaults.font.family = "DM Sans, Segoe UI, sans-serif";
@@ -32,12 +41,19 @@
   function showTab(t) {
     if (!$("#tab-" + t)) t = "city";
     tab = t;
-    history.replaceState(null, "", t === "city" ? location.pathname : "#" + t);
+    history.replaceState(null, "", (t === "city" ? location.pathname : "#" + t) + location.search);
     document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "tab-" + t));
     if (t === "openflow") refreshOF();
     if (t === "city") fitMap();
   }
+
+  // ---------------------------------------------------------------- intro
+  const help = $("#help");
+  $("#help-open").addEventListener("click", () => (help.hidden = false));
+  $("#help-close").addEventListener("click", () => { help.hidden = true; localStorage.setItem("drna-intro", "1"); });
+  help.addEventListener("click", (e) => { if (e.target === help) $("#help-close").click(); });
+  if (!localStorage.getItem("drna-intro") && !/nointro/.test(location.search)) help.hidden = false;
 
   // ---------------------------------------------------------------- city map
   const svg = $("#city");
@@ -46,9 +62,9 @@
   function fitMap() {
     const W = svg.clientWidth, H = svg.clientHeight;
     if (!W || !H) return;
-    const side = W > 1100 ? 350 : 12, top = 16;
-    const k = Math.min((W - 2 * side) / 1080, (H - 2 * top) / 740);
-    const x0 = 500 - (W / 2) / k, y0 = 340 - (H / 2) / k;
+    const side = W > 1100 ? 350 : 12, top = 16, bottom = W > 1100 ? 56 : 16;
+    const k = Math.min((W - 2 * side) / 1080, (H - top - bottom) / 740);
+    const x0 = 500 - (W / 2) / k, y0 = 340 - (H / 2 - (bottom - top) / 2) / k;
     svg.setAttribute("viewBox", `${x0.toFixed(1)} ${y0.toFixed(1)} ${(W / k).toFixed(1)} ${(H / k).toFixed(1)}`);
   }
   addEventListener("resize", fitMap);
@@ -75,14 +91,13 @@
         const g = mk("g", { class: "sw", transform: `translate(${n.x},${n.y})` }, L.nodes);
         mk("circle", { r: 15 }, g);
         mk("text", {}, g).textContent = n.id;
-        mk("title", {}, g).textContent = `${n.id} (${n.label}). Click to fail or repair.`;
+        mk("title", {}, g).textContent = `Switch ${n.id} (${n.label}). Click to break or repair it.`;
         g.addEventListener("click", () => api("/api/toggle", { kind: "switch", id: n.id }));
         nodeEls[n.id] = g;
       } else {
         const g = mk("g", { class: "host", transform: `translate(${n.x},${n.y})` }, L.nodes);
         City.glyph(n.icon, g);
         const t = mk("text", { y: 36 }, g); t.textContent = n.label;
-        const ip = mk("text", { y: 50, class: "ip" }, g); ip.textContent = n.ip;
         nodeEls[n.id] = g;
       }
     });
@@ -111,8 +126,8 @@
       e.line.setAttribute("stroke", stroke);
       e.line.setAttribute("stroke-width", w.toFixed(1));
       e.line.setAttribute("stroke-dasharray", dash);
-      e.title.textContent = `${l.a}-${l.b}: ${l.bw} Mbps, ${Math.round(l.util * 100)}% used` +
-        (l.degraded ? `, ${Math.round(l.loss * 100)}% loss` : "") + (l.up ? ". Click to cut." : ". Click to repair.");
+      e.title.textContent = `Cable ${l.a}-${l.b}: ${Math.round(l.util * 100)}% full` +
+        (l.degraded ? `, losing ${Math.round(l.loss * 100)}% of traffic` : "") + (l.up ? ". Click to cut it." : ". Click to repair it.");
     });
     const w = s.warning, pending = w && w.impact_in > 0;
     const zoneSw = new Set();
@@ -172,106 +187,131 @@
   $("#services").addEventListener("mouseleave", () => { focus = null; drawFocus(); });
 
   // ---------------------------------------------------------------- panels
+  function phase(s) {
+    const w = s.warning, pending = !!(w && w.impact_in > 0);
+    const sc = meta && s.scenario ? meta.scenarios.find((x) => x.key === s.scenario) : null;
+    return { w, pending, sc, struck: !!s.scenario && !pending,
+      down: s.flows.filter((f) => f.status === "down"), rec: s.flows.filter((f) => f.status === "recovering") };
+  }
+
   function renderStatus(s) {
-    const k = s.kpis, w = s.warning, pending = w && w.impact_in > 0;
-    const down = s.flows.filter((f) => f.status === "down"), rec = s.flows.filter((f) => f.status === "recovering");
+    const k = s.kpis, { w, pending, down, rec } = phase(s);
     const label = s.scenario_label || "";
     let badge, head, sub;
     if (s.source === "live-waiting") {
       badge = ["amber", "Waiting"]; head = "Waiting for the controller"; sub = "Start Mininet and the controller in WSL: bash scripts/run_live.sh";
     } else if (pending) {
       badge = ["amber", "Warning"]; head = `${label} in ${fmt(w.impact_in, 0)} s`;
-      sub = `${w.label}. ` + (w.acted ? `Moving traffic out of the ${meta ? meta.zoneLabel[w.zone].toLowerCase() : "risk zone"}.` : "Early warning is off, so the network waits for the hit.");
+      sub = w.acted ? `${w.label} received. Moving traffic away from the danger area now.` : "Early warning is turned off, so the network just waits for the hit.";
     } else if (down.length) {
-      badge = ["red", label || "Failure"]; head = `${down.length} service${down.length > 1 ? "s" : ""} cut off`;
-      sub = down.map((f) => f.name).join(", ") + ". No path is left.";
+      badge = ["red", label || "Failure"]; head = `${plural(down.length, "service")} cut off`;
+      sub = down.map((f) => f.name).join(", ") + ". There is no working cable route left to reach them.";
     } else if (rec.length) {
-      badge = ["red", label || "Failure"]; head = `Rerouting ${rec.length} service${rec.length > 1 ? "s" : ""}`;
-      sub = s.config.mode === "legacy" ? "OSPF waits for its dead timer before it reacts." : "The controller is installing new paths.";
+      badge = ["red", label || "Failure"]; head = `Switching ${plural(rec.length, "service")} to a backup route`;
+      sub = s.config.mode === "legacy" ? "Old-style OSPF routing needs a few seconds to notice the failure." : "The controller is sending new instructions to the switches.";
     } else if (s.scenario) {
       const n = k.recovered;
-      badge = ["red", label]; head = n ? `${n} reroute${n > 1 ? "s" : ""} in ${ms(k.mean_recovery_ms)}` : "No service lost traffic";
-      sub = w && w.acted && w.moved ? `${w.moved} flows left the risk zone before impact. ${k.links_down} of ${k.links_total} links down.`
-        : `Every service found a new path. ${k.links_down} of ${k.links_total} links down.`;
+      badge = ["red", label]; head = n ? `Recovered in ${ms(k.mean_recovery_ms)}` : "No service lost its connection";
+      const broken = `${k.links_down} of ${k.links_total} cables are broken.`;
+      sub = n ? `${plural(n, "service")} switched to a backup route. ${broken}`
+        : w && w.acted && w.moved ? `The network moved ${plural(w.moved, "service")} away from the danger before the ${label.toLowerCase()} hit. ${broken}`
+        : `Every service found another route. ${broken}`;
     } else if (k.links_down) {
-      badge = ["amber", "Damaged"]; head = `${k.links_down} link${k.links_down > 1 ? "s" : ""} down`; sub = "Every service still has a path. Click a red link to repair it.";
+      badge = ["amber", "Damaged"]; head = `${plural(k.links_down, "cable")} broken`; sub = "Every service still has a route. Click a red cable to repair it, or press Reset.";
     } else {
-      badge = ["green", "Normal"]; head = `All ${k.flows_total} services running`; sub = "Pick a disaster below, or click any link or switch on the map to break it.";
+      badge = ["green", "Normal"]; head = "Everything is working"; sub = `All ${k.flows_total} services are connected. Pick a disaster below and press Start.`;
     }
-    $("#st-kicker").innerHTML = `<span class="badge ${badge[0]}">${badge[1]}</span><span>${s.config.mode === "legacy" ? "OSPF routing" : "SDN controller"} · ${s.config.routing === "qlearning" ? "Q-learning" : "shortest path"}</span>`;
+    const extra = [s.config.mode === "legacy" ? "old-style OSPF routing" : "", s.config.routing === "qlearning" ? "learning routing" : ""].filter(Boolean).join(" · ");
+    $("#st-kicker").innerHTML = `<span class="badge ${badge[0]}">${badge[1]}</span>${extra ? `<span>${extra}</span>` : ""}`;
     $("#st-head").textContent = head;
     $("#st-sub").textContent = sub;
     $("#countdown").hidden = !pending;
-    if (pending) {
-      $("#cd-num").textContent = fmt(w.impact_in, 1);
-      $("#cd-text").textContent = w.acted ? `seconds to impact · ${w.moved} flows already moved` : "seconds to impact";
+    if (pending) $("#cd-num").textContent = fmt(w.impact_in, 1);
+  }
+
+  function renderStory(s) {
+    const k = s.kpis, { w, pending, sc, struck, down, rec } = phase(s);
+    const hasWarn = !!(sc && sc.warning);
+    const acted = !!(w && w.acted);
+    const step = (state, title, text) => ({ state, title, text });
+    let steps;
+    if (!s.scenario) {
+      steps = [
+        step("wait", "Warning arrives", "Sensors spot the disaster a few seconds early."),
+        step("wait", "Move traffic to safety", "Traffic is moved off the cables in the danger area."),
+        step("wait", "Disaster hits", "Cables and switches in the area break."),
+        step("wait", "Backup routes take over", "Anything still hit jumps to a plan B in milliseconds."),
+      ];
+    } else {
+      const s1 = !hasWarn ? step("skip", "No warning", "This disaster comes without any warning.")
+        : pending ? step("now", w.label, `Arrived ${fmt(sc.warning.lead, 0)} s before the disaster. ${fmt(w.impact_in, 1)} s to go.`)
+        : step("done", w ? w.label : "Warning arrived", `Arrived ${fmt(sc.warning.lead, 0)} s before the disaster.`);
+      const s2 = !hasWarn ? step("skip", "Move traffic to safety", "No time to prepare.")
+        : !acted ? step("skip", "Move traffic to safety", "Skipped: early warning is turned off.")
+        : pending ? step("now", "Moving traffic to safety", `${plural(w.moved || 0, "service")} moved off the danger area so far.`)
+        : step("done", "Traffic moved to safety", `${plural(w.moved || 0, "service")} moved before the hit.`);
+      const s3 = !struck ? step("wait", `${s.scenario_label} hits`, "Waiting...")
+        : step("done", `${s.scenario_label} hit`, `${k.links_down} of ${k.links_total} cables broken.`);
+      let s4;
+      if (!struck) s4 = step("wait", "Result", "Waiting...");
+      else if (down.length) s4 = step("bad", `${plural(down.length, "service")} cut off`, "No cable route is left to reach them.");
+      else if (rec.length) s4 = step("now", "Switching to backup routes", `${plural(rec.length, "service")} being rerouted.`);
+      else if (k.recovered) s4 = step("good", `Recovered in ${ms(k.mean_recovery_ms)}`, `${plural(k.recovered, "service")} used a backup route. Emergency traffic: ${fmt(k.critical_delivery, 0)}% delivered.`);
+      else s4 = step("good", "Nobody lost their connection", `Emergency traffic: ${fmt(k.critical_delivery, 0)}% delivered.`);
+      steps = [s1, s2, s3, s4];
     }
+    const icon = { wait: "", now: "", done: "&#10003;", skip: "&ndash;", good: "&#10003;", bad: "!" };
+    $("#story").innerHTML = steps.map((x, i) => `<li class="${x.state}"><b>${icon[x.state] || i + 1}</b><div><strong>${x.title}</strong><span>${x.text}</span></div></li>`).join("");
   }
 
   function renderKpis(s) {
     const k = s.kpis, crit = k.critical_delivery;
-    const recTxt = k.mean_recovery_ms == null ? (s.scenario ? "none" : "-") : ms(k.mean_recovery_ms);
+    const recTxt = k.mean_recovery_ms == null ? (s.scenario && !(s.warning && s.warning.impact_in > 0) ? "none needed" : "-") : ms(k.mean_recovery_ms);
     const [rv, ru] = recTxt.split(" ");
     const items = [
-      ["Emergency delivered", fmt(crit, crit >= 99.95 ? 0 : 1), "%", crit < 97 ? "bad" : "good"],
-      ["Services up", k.flows_ok, `of ${k.flows_total}`, k.flows_ok < k.flows_total ? "bad" : ""],
-      ["Recovery", rv, ru || "", k.mean_recovery_ms >= 1000 ? "bad" : ""],
-      ["Emergency latency", fmt(k.critical_latency), "ms", ""],
+      ["Emergency traffic getting through", fmt(crit, crit >= 99.95 ? 0 : 1), "%", crit < 97 ? "bad" : "good", "wide"],
+      ["Services connected", k.flows_ok, `of ${k.flows_total}`, k.flows_ok < k.flows_total ? "bad" : "", ""],
+      ["Time to recover", rv, ru || "", k.mean_recovery_ms >= 1000 ? "bad" : "", ""],
     ];
-    $("#kpis").innerHTML = items.map(([l, v, u, c]) => `<div class="kpi ${c}"><span>${l}</span><b>${v}<small>${u}</small></b></div>`).join("");
+    $("#kpis").innerHTML = items.map(([l, v, u, c, w]) => `<div class="kpi ${c} ${w}"><span>${l}</span><b>${v}<small>${u}</small></b></div>`).join("");
   }
 
   function renderServices(s) {
-    $("#svc-count").textContent = `${s.kpis.flows_ok} of ${s.kpis.flows_total} up`;
-    $("#services").innerHTML = s.flows.map((f) => {
-      const st = f.status === "down" ? ["bad", "no path"] : f.status === "recovering" ? ["bad", "rerouting"] :
-        f.rate < f.demand * 0.97 ? ["slow", fmt(f.rate) + " Mbps"] : ["", fmt(f.rate) + " Mbps"];
-      return `<li data-id="${f.id}"><i class="c-${f.cls}"></i><span>${f.name}</span><em class="${st[0]}">${st[1]}</em></li>`;
+    $("#svc-count").textContent = `${s.kpis.flows_ok} of ${s.kpis.flows_total} OK`;
+    $("#services").innerHTML = ["critical", "standard", "best"].map((cls) => {
+      const fl = s.flows.filter((f) => f.cls === cls);
+      if (!fl.length) return "";
+      return `<p class="grp"><i class="c-${cls}"></i>${CLASS_NAME[cls]}</p><ul>` + fl.map((f) => {
+        const st = f.status === "down" ? ["bad", "cut off"] : f.status === "recovering" ? ["bad", "rerouting"] :
+          f.rate < f.demand * 0.97 ? ["slow", "slowed"] : ["", "OK"];
+        return `<li data-id="${f.id}"><span>${f.name}</span><em class="${st[0]}">${st[1]}</em></li>`;
+      }).join("") + "</ul>";
     }).join("");
   }
 
   let logKey = "";
   function renderLog(s) {
-    const ev = s.events.slice(0, 9), key = ev.map((e) => e.t + e.text).join("|");
+    const ev = s.events.slice(0, 12), key = ev.map((e) => e.t + e.text).join("|");
     if (key === logKey) return;
-    const old = new Set(logKey.split("|"));
     logKey = key;
-    $("#log").innerHTML = ev.map((e) => `<li class="${e.kind}${old.has(e.t + e.text) ? " seen" : ""}"><time>${fmt(e.t)}s</time><span>${e.text}</span></li>`).join("");
-  }
-
-  const trend = new Chart($("#trend"), {
-    type: "line",
-    data: { labels: [], datasets: [
-      { data: [], borderColor: C.net, borderWidth: 2, pointRadius: 0, tension: 0.2, label: "Emergency" },
-      { data: [], borderColor: C.best, borderWidth: 1.5, pointRadius: 0, tension: 0.2, label: "All traffic" }] },
-    options: { animation: false, maintainAspectRatio: false, layout: { padding: { right: 70 } },
-      scales: { x: { display: false }, y: ax({ min: 0, max: 105, ticks: { stepSize: 50, callback: (v) => v + "%" } }) } },
-    plugins: [{ afterDraw(c) {
-      const g = c.ctx, a = c.chartArea; g.save(); g.font = "12px DM Sans";
-      c.data.datasets.forEach((d, i) => { const m = c.getDatasetMeta(i).data.at(-1); if (!m) return;
-        g.fillStyle = d.borderColor; g.fillText(d.label, a.right + 6, Math.min(a.bottom, m.y + (i ? 12 : -2))); });
-      g.restore(); } }],
-  });
-  function renderTrend(s) {
-    const demand = s.flows.reduce((a, f) => a + f.demand, 0);
-    const h = s.history.slice(-240);
-    trend.data.labels = h.map((p) => p.t);
-    trend.data.datasets[0].data = h.map((p) => 100 * p.critical / Math.max(p.critical_demand, 1e-9));
-    trend.data.datasets[1].data = h.map((p) => 100 * (p.critical + p.standard + p.best) / Math.max(demand, 1e-9));
-    trend.update("none");
+    $("#log").innerHTML = ev.map((e) => `<li class="${e.kind}"><time>${fmt(e.t)}s</time><span>${e.text}</span></li>`).join("");
   }
 
   // ---------------------------------------------------------------- controls
   function buildDisasters() {
     $("#disasters").innerHTML = meta.scenarios.map((s) =>
-      `<button data-k="${s.key}" title="${s.summary}"><svg width="18" height="18" viewBox="0 0 18 18">${DIS_ICON[s.key] || ""}</svg>${s.label}</button>`).join("");
+      `<button data-k="${s.key}"><svg width="18" height="18" viewBox="0 0 18 18">${DIS_ICON[s.key] || ""}</svg>${s.label}</button>`).join("");
     $("#disasters").addEventListener("click", (e) => {
       const b = e.target.closest("button"); if (!b) return;
       picked = b.dataset.k; syncPicked();
     });
     syncPicked();
   }
-  const syncPicked = () => document.querySelectorAll("#disasters button").forEach((b) => b.classList.toggle("active", b.dataset.k === picked));
+  const syncPicked = () => {
+    document.querySelectorAll("#disasters button").forEach((b) => b.classList.toggle("active", b.dataset.k === picked));
+    const sc = meta.scenarios.find((x) => x.key === picked);
+    $("#dis-sum").textContent = DIS_PLAIN[picked] || (sc ? sc.summary : "");
+  };
   $("#trigger").addEventListener("click", () => api("/api/disaster", { scenario: picked }));
   $("#restore").addEventListener("click", () => api("/api/restore", {}));
   const setCfg = (p) => api("/api/config", p);
@@ -291,9 +331,8 @@
     snap = s;
     const src = $("#source");
     src.classList.toggle("off", s.source === "live-waiting");
-    $("#source-text").textContent = s.source === "live" ? "Live · Mininet + os-ken" : s.source === "live-waiting" ? "Live · waiting" : "Emulator · live";
-    renderMap(s); renderStatus(s); renderKpis(s); renderServices(s); renderLog(s); syncControls(s.config);
-    if (tab === "city") renderTrend(s);
+    $("#source-text").textContent = s.source === "live" ? "Live · Mininet + os-ken" : s.source === "live-waiting" ? "Live · waiting" : "Simulation";
+    renderMap(s); renderStatus(s); renderStory(s); renderKpis(s); renderServices(s); renderLog(s); syncControls(s.config);
   }
   function connect() {
     const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
@@ -304,6 +343,7 @@
   // ---------------------------------------------------------------- results
   const charts = {};
   const chart = (id, cfg) => { charts[id] && charts[id].destroy(); charts[id] = new Chart($("#" + id), cfg); };
+  $("#morecharts").addEventListener("toggle", () => Object.values(charts).forEach((c) => c.resize()));
   function startBench() {
     pollBench.shown = false;
     $("#res-empty").hidden = true; $("#res-content").hidden = true; $("#res-running").hidden = false;
@@ -322,20 +362,20 @@
       $("#res-running").hidden = true;
       if (b.result) {
         renderResults(b.result, b.seconds);
-        if (b.seconds != null && !pollBench.shown) { pollBench.shown = true; if (tab !== "results") toast(`Benchmark done in ${b.seconds} s`, "View", () => showTab("results")); }
+        if (b.seconds != null && !pollBench.shown) { pollBench.shown = true; if (tab !== "results") toast(`Comparison finished in ${b.seconds} s`, "View", () => showTab("results")); }
       } else $("#res-empty").hidden = false;
     });
   }
   function renderResults(r, secs) {
     $("#res-empty").hidden = true; $("#res-content").hidden = false;
-    $("#res-kicker").textContent = `Benchmark · ${r.scenarios.length} disasters × ${r.designs.length} designs × 3 runs` + (secs != null ? ` · ${secs} s` : "");
-    $("#res-head").textContent = r.headline;
+    $("#res-src").textContent = secs != null ? `These numbers come from a fresh run that took ${secs} s.`
+      : "These are the saved results from docs/benchmark_results.json.";
     $("#res-kpis").innerHTML = r.kpis.map((k) => `<div><b>${k.value}<small>${k.unit}</small></b><span>${k.label}</span><p>${k.note}</p></div>`).join("");
     const maxRec = Math.log10(Math.max(...r.designs.map((d) => d.recovery_ms || 1)));
     $("#res-table").innerHTML = r.designs.map((d) => `<tr class="${d.key === "resilient" ? "ours" : ""}">
       <td><b style="font-weight:600">${d.label}</b><div class="sub">${d.plain}</div></td>
       <td class="num">${ms(d.recovery_ms)}<span class="bar" style="width:${Math.max(3, 60 * Math.log10(Math.max(d.recovery_ms, 1)) / maxRec)}px;background:${DESIGN_COLOR[d.key]}"></span></td>
-      <td class="num">${fmt(d.critical_delivery)}%</td><td class="num">${fmt(d.critical_latency)} ms</td><td class="num">${Math.round(d.disruptions)}</td></tr>`).join("");
+      <td class="num">${fmt(d.critical_delivery)}%</td><td class="num">${Math.round(d.disruptions)}</td></tr>`).join("");
     const c = r.charts, names = Object.fromEntries(r.designs.map((d) => [d.key, d.label]));
 
     $("#t-timeline").textContent = c.timeline.title;
@@ -377,7 +417,7 @@
         scales: { x: ax({ grid: { display: false }, title: { display: true, text: "Training episodes per destination" }, ticks: { maxTicksLimit: 7 } }), y: ax({ min: 0, ticks: { callback: (v) => v + "%" } }) } } });
   }
 
-  // ---------------------------------------------------------------- openflow
+  // ---------------------------------------------------------------- inside a switch (OpenFlow)
   let ofSel = "s1";
   function buildOFMap() {
     const m = $("#of-map");
@@ -394,22 +434,23 @@
       const t = all[ofSel];
       document.querySelectorAll("#of-map .sw").forEach((g) => { g.classList.toggle("sel", g.dataset.id === ofSel); g.classList.toggle("down", all[g.dataset.id] && !all[g.dataset.id].up); });
       if (snap) document.querySelectorAll("#of-map line").forEach((l) => { const x = snap.links.find((k) => k.a + "-" + k.b === l.dataset.l || k.b + "-" + k.a === l.dataset.l); l.classList.toggle("down", x && !x.up); });
-      if (!t) { $("#of-head").textContent = "No tables reported yet"; return; }
-      $("#of-head").textContent = !t.up ? `${ofSel} is down; its rules are gone` : `${ofSel} holds ${t.flows.length} flow rule${t.flows.length === 1 ? "" : "s"} and ${t.groups.length} fast-failover group${t.groups.length === 1 ? "" : "s"}`;
+      if (!t) { $("#of-head").textContent = "No instructions reported yet"; return; }
+      $("#of-head").textContent = !t.up ? `Switch ${ofSel} is broken, so it has no instructions`
+        : `Switch ${ofSel} has ${plural(t.flows.length, "rule")} and ${plural(t.groups.length, "backup plan")}`;
       $("#dev-dpid").textContent = t.dpid || "";
       $("#dev-name").textContent = `${ofSel} · ${t.label}`;
       const portUp = Object.fromEntries((t.ports || []).map((p) => [p.port, p.up]));
-      $("#ports").innerHTML = (t.ports || []).map((p) => `<tr><td class="mono">${p.port}</td><td>${p.peer}</td><td class="num">${fmt(p.tx)}</td><td class="${p.up ? "up" : "down"}">${p.up ? "LIVE" : "LINK_DOWN"}</td></tr>`).join("");
+      $("#ports").innerHTML = (t.ports || []).map((p) => `<tr><td class="mono">${p.port}</td><td>${p.peer}</td><td class="num">${fmt(p.tx)}</td><td class="${p.up ? "up" : "down"}">${p.up ? "OK" : "Broken"}</td></tr>`).join("");
       $("#groups").innerHTML = t.groups.length ? t.groups.map((g) => {
         const live = g.buckets.findIndex((b) => portUp[b.watch_port] !== false);
-        return `<div class="gitem"><div><code>group ${g.group_id}</code><div class="muted" style="font-size:12px">${g.flow || ""}</div></div><div>` +
-          g.buckets.map((b, i) => `<div class="bucket"><code>${i ? "backup " : "primary"} watch_port=${b.watch_port} → ${b.actions.join(", ")}</code>
-            <span class="pill ${portUp[b.watch_port] === false ? "dead" : i === live ? "live" : ""}">${portUp[b.watch_port] === false ? "port down" : i === live ? "forwarding" : "standby"}</span></div>`).join("") + "</div></div>";
-      }).join("") : `<p class="muted">No groups: fast-failover is off, or no protected hop starts here.</p>`;
-      $("#flows").innerHTML = t.flows.length ? t.flows.map((e) => `<tr><td>${e.priority}<div class="sub">${e.role}</div></td>
-        <td><code>in_port=${e.match.in_port}<br>${e.match.ipv4_src} → ${e.match.ipv4_dst}</code></td>
-        <td><code>${e.actions.join("<br>")}</code></td><td>${e.name}</td><td class="num">${(e.packets || 0).toLocaleString()}</td></tr>`).join("")
-        : `<tr><td colspan="5" class="muted">No rules on this switch.</td></tr>`;
+        return `<div class="gitem"><div><b>${g.flow || "Group " + g.group_id}</b><div class="muted mono">group ${g.group_id}</div></div><div>` +
+          g.buckets.map((b, i) => `<div class="bucket"><span>${i ? "Backup" : "Main"} route: out of port ${b.watch_port}</span>
+            <span class="pill ${portUp[b.watch_port] === false ? "dead" : i === live ? "live" : ""}">${portUp[b.watch_port] === false ? "cable broken" : i === live ? "in use" : "waiting"}</span></div>`).join("") + "</div></div>";
+      }).join("") : `<p class="muted">No backup plans here: instant backups are turned off, or no protected route starts at this switch.</p>`;
+      $("#flows").innerHTML = t.flows.length ? t.flows.map((e) => `<tr><td>${e.name}<div class="sub">${e.role === "primary" ? "main route" : e.role === "detour" ? "backup route" : e.role}</div></td>
+        <td><code>from port ${e.match.in_port}<br>${e.match.ipv4_src} → ${e.match.ipv4_dst}</code></td>
+        <td><code>${e.actions.join("<br>")}</code></td><td class="num">${(e.packets || 0).toLocaleString()}</td></tr>`).join("")
+        : `<tr><td colspan="4" class="muted">No rules on this switch.</td></tr>`;
     });
   }
   setInterval(() => tab === "openflow" && refreshOF(), 1500);

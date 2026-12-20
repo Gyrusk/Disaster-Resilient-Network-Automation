@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&family=Fraunces:opsz,wght@9..144,300;9..144,400&family=JetBrains+Mono:wght@400&display=swap">
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v=2">
 </head>
 <body>
 <header class="topbar">
@@ -17,131 +17,179 @@
     <span>Disaster Resilient Network</span>
   </div>
   <nav class="tabs" role="tablist">
-    <button data-tab="city" class="active">City</button>
+    <button data-tab="city" class="active">Simulator</button>
     <button data-tab="results">Results</button>
-    <button data-tab="openflow">OpenFlow</button>
+    <button data-tab="openflow">Inside a switch</button>
   </nav>
+  <button class="help-btn" id="help-open" title="What is this?">? What is this</button>
   <div class="source" id="source"><i></i><span id="source-text">Connecting</span></div>
 </header>
 
-<!-- City ---------------------------------------------------------------->
+<!-- Simulator ------------------------------------------------------------>
 <section id="tab-city" class="view active">
   <svg id="city" viewBox="-400 -160 1800 940" preserveAspectRatio="xMidYMid meet" role="img" aria-label="City network map"></svg>
 
   <div class="col left">
     <div class="panel status">
-      <div class="kicker" id="st-kicker"><span class="badge green">Normal</span><span>SDN controller online</span></div>
+      <div class="kicker" id="st-kicker"><span class="badge green">Normal</span></div>
       <h1 id="st-head">All services running</h1>
-      <p id="st-sub">Pick a disaster below, or click any link or switch on the map to break it.</p>
-      <div class="countdown" id="countdown" hidden><b id="cd-num">3.0</b><span id="cd-text">seconds to impact</span></div>
+      <p id="st-sub">Pick a disaster below and press Start.</p>
+      <div class="countdown" id="countdown" hidden><b id="cd-num">3.0</b><span id="cd-text">seconds until the disaster hits</span></div>
     </div>
 
     <div class="panel controls">
-      <span class="label">Disaster</span>
+      <span class="label">1. Pick a disaster</span>
       <div class="disasters" id="disasters"></div>
+      <p class="dis-sum" id="dis-sum"></p>
+      <span class="label">2. Press start and watch the map</span>
       <div class="actions">
-        <button class="btn go" id="trigger">Trigger</button>
-        <button class="btn" id="restore">Restore</button>
+        <button class="btn go" id="trigger">Start disaster</button>
+        <button class="btn" id="restore">Reset</button>
       </div>
-      <details class="more">
-        <summary>Network design</summary>
-        <div class="opt"><div>Routing<small>how paths are chosen</small></div>
-          <div class="seg" id="seg-routing"><button data-v="dijkstra">Shortest</button><button data-v="qlearning">Q-learning</button></div></div>
-        <div class="opt"><div>Control plane<small>compare with classic OSPF</small></div>
-          <div class="seg" id="seg-mode"><button data-v="sdn">SDN</button><button data-v="legacy">OSPF</button></div></div>
-        <div class="opt"><div>Fast-failover<small>backup ports inside each switch</small></div><button class="sw-toggle" data-k="fast_failover" role="switch"></button></div>
-        <div class="opt"><div>Priority queues<small>emergency traffic first</small></div><button class="sw-toggle" data-k="qos" role="switch"></button></div>
-        <div class="opt"><div>Risk-zone backups<small>backups avoid the danger area</small></div><button class="sw-toggle" data-k="risk_aware" role="switch"></button></div>
-        <div class="opt"><div>Early warning<small>move traffic before impact</small></div><button class="sw-toggle" data-k="early_warning" role="switch"></button></div>
-        <div class="opt"><div>Traffic load<small id="load-val">100%</small></div><input type="range" id="load" min="50" max="160" step="10" value="100"></div>
-      </details>
     </div>
 
-    <div class="panel log grow">
-      <span class="label">Controller log</span>
-      <ol id="log"></ol>
+    <div class="panel story">
+      <span class="label">What the network does</span>
+      <ol id="story"></ol>
     </div>
+
+    <details class="panel more">
+      <summary>Advanced: turn features off</summary>
+      <p class="hint">Switch a feature off, then run the same disaster again to see what it protects against.</p>
+      <div class="opt"><div>Early warning<small>move traffic before the disaster hits</small></div><button class="sw-toggle" data-k="early_warning" role="switch"></button></div>
+      <div class="opt"><div>Instant backups<small>a plan B already stored in every switch</small></div><button class="sw-toggle" data-k="fast_failover" role="switch"></button></div>
+      <div class="opt"><div>Safe backups<small>plan B avoids the same danger area</small></div><button class="sw-toggle" data-k="risk_aware" role="switch"></button></div>
+      <div class="opt"><div>Emergency first<small>priority lanes for emergency traffic</small></div><button class="sw-toggle" data-k="qos" role="switch"></button></div>
+      <div class="opt"><div>Routing<small>how paths are chosen</small></div>
+        <div class="seg" id="seg-routing"><button data-v="dijkstra">Shortest</button><button data-v="qlearning">Learning</button></div></div>
+      <div class="opt"><div>Network type<small>OSPF = old-style routing</small></div>
+        <div class="seg" id="seg-mode"><button data-v="sdn">SDN</button><button data-v="legacy">OSPF</button></div></div>
+      <div class="opt"><div>Traffic load<small id="load-val">100%</small></div><input type="range" id="load" min="50" max="160" step="10" value="100"></div>
+      <details class="techlog">
+        <summary>Technical log</summary>
+        <ol id="log"></ol>
+      </details>
+    </details>
   </div>
 
   <div class="col right">
     <div class="panel kpis" id="kpis"></div>
     <div class="panel services">
-      <span class="label">Services <span class="muted" id="svc-count"></span></span>
-      <ul id="services"></ul>
+      <span class="label">Who is connected <span class="muted" id="svc-count"></span></span>
+      <div id="services"></div>
     </div>
-    <div class="panel trend">
-      <span class="label">Traffic delivered, last 60 s</span>
-      <div class="chart"><canvas id="trend"></canvas></div>
-    </div>
+  </div>
+
+  <div class="legend" id="legend">
+    <span><i class="lg-em"></i>Emergency traffic</span>
+    <span><i class="lg-other"></i>Other traffic</span>
+    <span><i class="lg-idle"></i>Unused cable</span>
+    <span><i class="lg-down"></i>Broken cable</span>
+    <span><i class="lg-sw"></i>Switch</span>
+    <span><i class="lg-risk"></i>In danger</span>
+    <span class="muted">Tip: click any cable or switch to break it</span>
   </div>
 </section>
 
 <!-- Results ------------------------------------------------------------->
 <section id="tab-results" class="view page">
   <div class="inner">
-    <div class="empty" id="res-empty">
-      <p class="kicker">Benchmark</p>
-      <h1>Five network designs, four disasters, same city</h1>
-      <p class="lede" style="margin:0 auto 20px">Each design faces every disaster three times. Measures how fast traffic recovers, how much emergency traffic gets through, and how many services go down.</p>
-      <button class="btn go" id="run-bench" style="flex:none">Run benchmark</button>
+    <div class="explain">
+      <p class="kicker">Results</p>
+      <h1>Does it actually work better?</h1>
+      <p class="lede">We ran all 4 disasters 3 times each against 5 kinds of network, from old-style routing to our design.
+        For each one we measured three things: <b>how fast traffic recovers</b> after something breaks, <b>how much emergency traffic gets through</b>,
+        and <b>how many services lose their connection</b>.</p>
+    </div>
+    <div class="empty" id="res-empty" hidden>
+      <button class="btn go" id="run-bench" style="flex:none">Run the comparison</button>
     </div>
     <div class="empty" id="res-running" hidden>
       <h1 id="res-running-text">Running emulated disasters</h1>
       <div class="progress"><div id="res-progress"></div></div>
     </div>
     <div id="res-content" hidden>
-      <p class="kicker" id="res-kicker"></p>
-      <h1 id="res-head"></h1>
       <div class="card res-kpis" id="res-kpis"></div>
+      <h2 class="h2">The five networks compared <span class="muted" style="font-weight:400">(our design is highlighted)</span></h2>
       <div class="card">
         <table class="t">
-          <thead><tr><th>Design</th><th class="num">Recovery</th><th class="num">Emergency delivered</th><th class="num">Latency</th><th class="num">Outages</th></tr></thead>
+          <thead><tr><th>Network</th><th class="num">Time to recover<div class="sub">lower is better</div></th><th class="num">Emergency traffic delivered<div class="sub">higher is better</div></th><th class="num">Services that went down<div class="sub">lower is better</div></th></tr></thead>
           <tbody id="res-table"></tbody>
         </table>
       </div>
       <div class="charts">
-        <figure class="card"><figcaption id="t-timeline"></figcaption><p class="note">Emergency Mbps, seconds from impact</p><div class="box"><canvas id="ch-timeline"></canvas></div></figure>
-        <figure class="card"><figcaption id="t-heat"></figcaption><p class="note">Emergency traffic delivered, %</p><div class="heat" id="heat"></div></figure>
-        <figure class="card"><figcaption id="t-recovery"></figcaption><p class="note">Mean recovery per failure, ms, log scale</p><div class="box"><canvas id="ch-recovery"></canvas></div></figure>
-        <figure class="card"><figcaption id="t-dis"></figcaption><p class="note">Services that lost traffic, per disaster</p><div class="box"><canvas id="ch-dis"></canvas></div></figure>
-        <figure class="card"><figcaption id="t-stress"></figcaption><p class="note">Emergency delivered %, as offered traffic grows</p><div class="box"><canvas id="ch-stress"></canvas></div></figure>
-        <figure class="card"><figcaption id="t-learn"></figcaption><p class="note">Path cost above optimum %, flood, while training</p><div class="box"><canvas id="ch-learn"></canvas></div></figure>
+        <figure class="card"><figcaption id="t-dis"></figcaption><p class="note">Services that lost their connection, per disaster</p><div class="box"><canvas id="ch-dis"></canvas></div></figure>
+        <figure class="card"><figcaption id="t-recovery"></figcaption><p class="note">Average time to recover from a failure (log scale)</p><div class="box"><canvas id="ch-recovery"></canvas></div></figure>
       </div>
-      <p class="method">How it's measured: path computation and Q-learning are timed for real. Failure detection uses published timings:
-        OSPF dead timer 2 to 3 s, OpenFlow PortStatus 5 to 15 ms, fast-failover switchover 1 to 3 ms in the switch.
-        <button class="linkbtn" id="rerun">Run again</button></p>
+      <details class="morecharts" id="morecharts">
+        <summary>More charts for experts</summary>
+        <div class="charts">
+          <figure class="card"><figcaption id="t-timeline"></figcaption><p class="note">Emergency Mbps, seconds from impact</p><div class="box"><canvas id="ch-timeline"></canvas></div></figure>
+          <figure class="card"><figcaption id="t-heat"></figcaption><p class="note">Emergency traffic delivered, %</p><div class="heat" id="heat"></div></figure>
+          <figure class="card"><figcaption id="t-stress"></figcaption><p class="note">Emergency delivered %, as offered traffic grows</p><div class="box"><canvas id="ch-stress"></canvas></div></figure>
+          <figure class="card"><figcaption id="t-learn"></figcaption><p class="note">Path cost above optimum %, flood, while training</p><div class="box"><canvas id="ch-learn"></canvas></div></figure>
+        </div>
+        <p class="method">How it's measured: path computation and Q-learning are timed for real. Failure detection uses published timings:
+          OSPF dead timer 2 to 3 s, OpenFlow PortStatus 5 to 15 ms, fast-failover switchover 1 to 3 ms in the switch.</p>
+      </details>
+      <p class="method"><span id="res-src"></span> <button class="linkbtn" id="rerun">Run it again yourself</button></p>
     </div>
   </div>
 </section>
 
-<!-- OpenFlow ------------------------------------------------------------>
+<!-- Inside a switch ------------------------------------------------------>
 <section id="tab-openflow" class="view page">
   <div class="inner">
-    <p class="kicker">OpenFlow 1.3 · rules the controller installs</p>
-    <h1 id="of-head">Switch s1</h1>
+    <div class="explain">
+      <p class="kicker">Inside a switch</p>
+      <h1>What the controller tells each switch</h1>
+      <p class="lede">A switch is a box that passes traffic from one cable to the next. It doesn't think for itself: a central <b>controller</b> sends it a list of instructions using a standard language called <b>OpenFlow</b>. This page shows those instructions for one switch.</p>
+      <div class="explain-cards">
+        <div><b>Rules</b><span>"Traffic from the hospital to the control room: send it out of port 3."</span></div>
+        <div><b>Backup plans</b><span>"If port 3's cable is dead, use port 7 instead." The switch does this on its own, in about 2 ms.</span></div>
+        <div><b>Ports</b><span>The sockets where the cables plug in. Break a cable on the Simulator and watch the backup take over here.</span></div>
+      </div>
+    </div>
     <div class="of-grid">
       <div>
-        <div class="card of-map"><svg id="of-map" viewBox="80 40 860 560"></svg></div>
+        <div class="card of-map"><p class="label" style="padding:8px 10px 0">Click a switch</p><svg id="of-map" viewBox="80 40 860 560"></svg></div>
         <div class="card dev" style="margin-top:16px">
           <p class="kicker" id="dev-dpid"></p>
           <h3 id="dev-name"></h3>
-          <table class="t ports" style="margin-top:8px"><thead><tr><th>Port</th><th>Connects to</th><th class="num">Tx Mbps</th><th>State</th></tr></thead><tbody id="ports"></tbody></table>
+          <table class="t ports" style="margin-top:8px"><thead><tr><th>Port</th><th>Cable goes to</th><th class="num">Traffic Mbps</th><th>Cable</th></tr></thead><tbody id="ports"></tbody></table>
         </div>
       </div>
       <div>
-        <div class="card gbox"><span class="label">Fast-failover groups</span><div id="groups"></div></div>
-        <p class="h2">Flow table</p>
+        <h2 class="h2" id="of-head" style="margin-top:0">Switch s1</h2>
+        <div class="card gbox"><span class="label">Backup plans <span class="muted">(OpenFlow "fast-failover groups")</span></span><div id="groups"></div></div>
+        <p class="h2">Rules <span class="muted" style="font-weight:400">(OpenFlow "flow table")</span></p>
         <div class="card" style="overflow:auto">
-          <table class="t"><thead><tr><th>Prio</th><th>Match</th><th>Actions</th><th>Service</th><th class="num">Packets</th></tr></thead><tbody id="flows"></tbody></table>
+          <table class="t"><thead><tr><th>Service</th><th>Matches traffic</th><th>Then do</th><th class="num">Packets</th></tr></thead><tbody id="flows"></tbody></table>
         </div>
       </div>
     </div>
   </div>
 </section>
 
+<!-- Intro ---------------------------------------------------------------->
+<div class="modal" id="help" hidden>
+  <div class="modal-box">
+    <p class="kicker">What is this?</p>
+    <h1>A city network that protects itself from disasters</h1>
+    <p>The map shows a small city. Hospitals, a fire station, a relief camp and homes are joined by cables and <b>switches</b> (the black circles). Traffic, such as an ambulance call or a hospital video link, travels along the cables; the moving dots show it.</p>
+    <div class="steps3">
+      <div><b>1</b><span><strong>Warning.</strong> Earthquake and flood alarms often arrive a few seconds early.</span></div>
+      <div><b>2</b><span><strong>Move first.</strong> The network uses those seconds to move traffic away from the danger.</span></div>
+      <div><b>3</b><span><strong>Plan B.</strong> If something breaks anyway, each switch already knows a backup route, and switches to it in about 2 ms.</span></div>
+    </div>
+    <p>Emergency traffic always goes first. Try it: pick <b>Earthquake</b> and press <b>Start disaster</b>.</p>
+    <div class="actions"><button class="btn go" id="help-close">Got it, show me</button></div>
+  </div>
+</div>
+
 <div class="toast" id="toast" hidden><span id="toast-text"></span><button id="toast-btn"></button></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-<script src="/static/city.js"></script>
-<script src="/static/app.js"></script>
+<script src="/static/city.js?v=2"></script>
+<script src="/static/app.js?v=2"></script>
 </body>
 </html>
