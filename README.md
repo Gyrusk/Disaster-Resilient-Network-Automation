@@ -9,7 +9,7 @@ An SDN controller for a city network that **sees the disaster coming and routes 
 ## Highlights
 
 - **Early warning, 0 outages.** In the earthquake, all 9 services leave the fault zone during the 3 s warning window, so none of them lose traffic. Without the warning, the same quake causes 11 outages.
-- **2.0 ms recovery** when something fails without warning, using OpenFlow 1.3 fast-failover groups. OSPF-style routing takes 2.8 s, so this is **1378× faster**.
+- **2.0 ms recovery** when cables fail without warning (the cascade), using OpenFlow 1.3 fast-failover groups. OSPF-style routing takes 2.78 s in the same disaster.
 - **Risk-zone (SRLG) backups.** Backup paths avoid links that share a risk zone with the link they protect, so one disaster cannot take out both.
 - **99.3% of emergency traffic delivered** across 4 disasters, thanks to priority queues. Legacy routing delivers 75%.
 - **Q-learning routing** learns which links are lossy from measured statistics. In the flood it lifts ambulance traffic from 97.3% to 99.8%.
