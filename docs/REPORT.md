@@ -17,7 +17,7 @@ When a disaster strikes, communication links and switches fail just as hospitals
 
 A three-tab dashboard shows the city map with the network, a benchmark, and the OpenFlow rules on each switch. The same controller logic runs on the built-in emulator and, in live mode, as an os-ken controller over Mininet and Open vSwitch with real iperf traffic.
 
-Across four disaster scenarios, the design restored traffic in **2.0 ms on average, 1378 times faster than OSPF-style reconvergence (2.79 s)**, delivered **99.3% of emergency traffic** (75.2% for OSPF), and cut service outages from 20 to 4. All 4 remaining outages are in the cascade scenario, which has no warning.
+Across four disaster scenarios, the design restored traffic in **2.0 ms when links failed without warning (cascade scenario), against 2.78 s for OSPF-style reconvergence**, delivered **99.3% of emergency traffic** (75.2% for OSPF), and cut service outages from 20 to 4. All 4 remaining outages are in the cascade scenario, which has no warning.
 
 ## 2. Problem statement
 
@@ -163,7 +163,7 @@ Service outages per disaster:
 What the results show:
 
 - **Early warning.** In the earthquake, all 9 flows leave the fault zone during the 3 s warning, so none is hit. The same quake causes 11 outages for every design that waits for the failure. Overall outages drop by 80%, from 20 to 4; all 4 that remain are in the cascade, which has no warning.
-- **Recovery.** Fast-failover recovers 452 times faster than OSPF and 2.2 times faster than a reactive controller. With risk-aware detours, backups no longer die in the same disaster, so the resilient design averages 2.0 ms: 1378 times faster than OSPF.
+- **Recovery.** Fast-failover recovers 452 times faster than OSPF and 2.2 times faster than a reactive controller. With risk-aware detours, backups no longer die in the same disaster, so the resilient design needs no recovery at all in the earthquake and the power outage. In the cascade, which has no warning, it recovers in 2.0 ms against 2.78 s for OSPF.
 - **Priority queues.** In the earthquake all traffic squeezes onto the 100 Mbps ring. Under 160% load, priority queues keep emergency delivery at 100%, while the reactive design falls to 67%.
 - **Q-learning.** In the flood, Q-learning raises ambulance dispatch delivery from 97.3% to 99.8% by routing around the lossy link `s5–s7`. Dijkstra cannot see that loss. The Q-router reaches the optimal flood paths in about 90 training episodes per destination, while Dijkstra's paths stay 52% above the optimal cost.
 
