@@ -17,12 +17,30 @@ An SDN controller for a city network that **sees the disaster coming and routes 
 
 ## The dashboard
 
-Three tabs:
+Four tabs, each answering one question:
 
-| Simulator | Results | Inside a switch |
-|---|---|---|
-| ![Simulator](docs/guide/img/sim_normal.png) | ![Results](docs/guide/img/results_top.png) | ![Inside a switch](docs/guide/img/switch_top.png) |
-| The live map. Pick a disaster and press **Start disaster**, or click any cable or switch to break it. A four-step story explains what the network is doing. | The benchmark: 4 disasters × 5 designs × 3 runs. The saved results load straight away. | The real OpenFlow rules and fast-failover groups ("backup plans") on each switch, explained in plain words. |
+| Tab | Question it answers |
+|---|---|
+| **Overview** | Does it keep emergency calls going? Four "what's new" rows comparing our design with old-style routing. |
+| **Live demo** | What happens when a disaster hits? The live city map: pick a disaster and press **Start disaster**, or click any cable or switch to break it. |
+| **How it works** | How does the network protect itself? The four defences in plain words, then a live look at the backup routes inside any switch. |
+| **Results** | Is it better than the alternatives? One table of all five designs, one chart per disaster, and more charts under "More detail". |
+
+| Overview | Live demo |
+|---|---|
+| ![Overview](docs/screenshots/ui-overview.jpg) | ![Live demo during the earthquake](docs/screenshots/ui-live-demo.jpg) |
+| **How it works** | **Results** |
+| ![How it works: inside a switch](docs/screenshots/ui-how-it-works.jpg) | ![Results](docs/screenshots/ui-results.jpg) |
+
+What changed in the redesign (branch `ui-v2`):
+
+- **Four tabs instead of three tabs plus a pop-up.** The "What is this?" pop-up became the Overview page; "Inside a switch" moved into How it works.
+- **One message per page:** a big claim, a short explanation, one figure or interaction, then details behind "+" links.
+- **Settings, the service list and the event log are folded away** on the Live demo, so the map and the status come first.
+- **Plain names everywhere:** "Old-style routing", "Basic controller", "Controller with backups", "Our design" and "Our design + learning" replace the internal design names, with the same colour for each design on every chart.
+- **Fewer, honest numbers.** The headline tiles were removed, including "1378× faster", which compared averages over different disasters. Every number on screen is read from the backend or the saved benchmark; recovery is compared in the one disaster where all designs had outages.
+- **New look:** design tokens in `dashboard/static/tokens.css`, Hanken Grotesk and JetBrains Mono, one blue accent and red only for broken things, thin rules instead of cards, a sliding tab underline, fade-in on scroll (off when the browser asks for reduced motion), and a menu button on phones.
+- The backend and API are unchanged.
 
 New to the project? Read the [project guide (PDF)](docs/Disaster_Resilient_Network_Automation_Project_Guide.pdf).
 

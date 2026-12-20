@@ -1,4 +1,4 @@
-﻿/* City backdrop for the network map. Shared by the dashboard and the demo video.
+/* City backdrop for the network map. Shared by the dashboard and the demo video.
    Coordinates are the topology frame (switch s5 sits at 500,320). */
 (function () {
   "use strict";
@@ -100,10 +100,10 @@
       L.zones.dataset.key = zk;
       L.zones.innerHTML = "";
       if (s.zone) {
-        mk("circle", { cx: s.zone.x, cy: s.zone.y, r: s.zone.r, fill: "#b7791f", opacity: 0.07 }, L.zones);
+        mk("circle", { cx: s.zone.x, cy: s.zone.y, r: s.zone.r, fill: "#D94F3D", opacity: 0.06 }, L.zones);
         mk("circle", { class: "zone-ring", cx: s.zone.x, cy: s.zone.y, r: s.zone.r }, L.zones);
-        const t = mk("text", { x: s.zone.x, y: s.zone.y - s.zone.r - 10, "text-anchor": "middle", "font-size": 12.5, "font-weight": 600, fill: "#b7791f",
-          "font-family": "DM Sans, sans-serif", "paint-order": "stroke", stroke: "#eef0ea", "stroke-width": 4 }, L.zones);
+        const t = mk("text", { x: s.zone.x, y: s.zone.y - s.zone.r - 10, "text-anchor": "middle", "font-size": 12.5, "font-weight": 600, fill: "#D94F3D",
+          "font-family": "DM Sans, sans-serif", "paint-order": "stroke", stroke: "#EFEDE6", "stroke-width": 4 }, L.zones);
         t.textContent = "Risk zone: " + s.zone.label;
       }
     }
